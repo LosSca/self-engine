@@ -151,7 +151,20 @@ pub fn run() {
         .setup(|app| {
             let root = repo_root();
             let port = DEFAULT_PORT;
-            let child = start_backend(&root, port);
+            // An installed package that ships no backend used to spawn nothing
+            // and then wait the full 180 s before showing a blank window. Fail
+            // loudly and immediately instead: this is a packaging error, not a
+            // slow start.
+            let runnable = root.join("launch.py").is_file();
+            let child = if runnable {
+                start_backend(&root, port)
+            } else {
+                eprintln!(
+                    "[self-engine] launch.py not found under {}; this build has no bundled backend",
+                    root.display()
+                );
+                None
+            };
             eprintln!(
                 "[self-engine] repo_root={} python={} backend_spawned={}",
                 root.display(),
@@ -166,23 +179,32 @@ pub fn run() {
                 serde_json::to_string(&api_base).unwrap_or_else(|_| "''".into())
             );
             if let Some(win) = app.get_webview_window("main") {
+                // Inject before the first paint: requests that fire during mount
+                // must already target the backend, not the shell origin.
+                let _ = win.eval(&injected);
                 let win2 = win.clone();
+                let spawned = runnable;
                 std::thread::spawn(move || {
-                    // 页面先渲染出来（此时后端可能还没起），就绪后再注入地址并通知前端重试。
-                    let script = format!(
-                        "{} window.dispatchEvent(new Event('lunar:backend-ready'));",
-                        injected
-                    );
-                    if wait_health(port, Duration::from_secs(180)) {
+                    let healthy = spawned
+                        && wait_health(port, Duration::from_secs(if runnable { 180 } else { 1 }));
+                    if healthy {
+                        let script = format!(
+                            "{} window.dispatchEvent(new Event('lunar:backend-ready'));",
+                            injected
+                        );
                         let _ = win2.eval(&script);
                     } else {
+                        let reason = if runnable {
+                            "backend did not become healthy"
+                        } else {
+                            "this installation does not include the Python backend; run from a repository checkout"
+                        };
                         let msg = format!(
-                            "{} console.error('[self-engine] backend not healthy on {}');",
-                            injected, api_base
+                            "{} console.error('[self-engine] {} on {}');",
+                            injected, reason, api_base
                         );
                         let _ = win2.eval(&msg);
                     }
-                    let _ = win2;
                 });
             }
             Ok(())
@@ -194,6 +216,17 @@ pub fn run() {
                 if let Some(state) = app_handle.try_state::<Backend>() {
                     if let Ok(mut guard) = state.0.lock() {
                         if let Some(mut child) = guard.take() {
+                            // launch.py is a watchdog: killing only it leaves the
+                            // uvicorn grandchild listening. Kill the whole tree.
+                            #[cfg(windows)]
+                            {
+                                let pid = child.id().to_string();
+                                let _ = Command::new("taskkill")
+                                    .args(["/PID", pid.as_str(), "/T", "/F"])
+                                    .stdout(Stdio::null())
+                                    .stderr(Stdio::null())
+                                    .status();
+                            }
                             let _ = child.kill();
                             let _ = child.wait();
                         }

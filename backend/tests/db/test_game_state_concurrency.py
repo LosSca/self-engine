@@ -257,6 +257,52 @@ def test_conflict_retry_redecides_from_new_state(store, world, monkeypatch):
     assert final.version == 2
 
 
+def test_conflict_retry_still_narrates_the_turn(store, world, monkeypatch):
+    """A retried turn is durable, so it must not come back without prose."""
+    _bind(store, world)
+    service = ActionService(store, narrator=TemplateNarrator())
+    real_commit = store.commit_action
+    state = {"raced": False}
+
+    def racing_commit(**kwargs):
+        if not state["raced"]:
+            state["raced"] = True
+            current = store.get_state("camp-conc")
+            sneaky = current.model_copy(deep=True)
+            sneaky.version = current.version + 1
+            sneaky.flags["sneaky"] = True
+            real_commit(
+                campaign_id=current.campaign_id,
+                request_id="intruder",
+                request_payload={},
+                status="applied",
+                result_payload={"request_id": "intruder"},
+                state=sneaky,
+                events=[],
+                expected_version=current.version,
+            )
+        return real_commit(**kwargs)
+
+    monkeypatch.setattr(store, "commit_action", racing_commit)
+
+    result = asyncio.run(
+        service.execute(
+            ActionRequest(
+                campaign_id="camp-conc",
+                request_id="q-race-narrated",
+                action="take",
+                target_id="k1",
+            )
+        )
+    )
+
+    assert result.status == "applied"
+    assert "re-resolved after a concurrent change" in result.message
+    assert result.narrative is not None
+    assert result.narrative.status == "ok"
+    assert result.narrative.text.strip()
+
+
 def test_conflict_is_reported_when_retry_can_no_longer_apply(store, world, monkeypatch):
     """If the race defeats the retried turn too, the caller gets a conflict."""
     _bind(store, world)

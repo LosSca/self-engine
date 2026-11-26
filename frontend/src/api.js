@@ -78,6 +78,7 @@ export function streamAction({
   onTrace,
   onDone,
   onError,
+  signal,
 }) {
   fetch(`${BASE}/game/action`, {
     method: 'POST',
@@ -100,6 +101,7 @@ export function streamAction({
       temperature: temperature ?? 0.85,
       combat_enabled: combatEnabled,
     }),
+    signal,
   })
     .then(async (res) => {
       if (!res.ok) throw new Error('Action request failed')
@@ -619,7 +621,10 @@ export async function importCharacterToLibrary(characterId) {
 }
 
 // ---------------------------------------------------------------- knowledge / play mode
-const V1 = '/api/v1'
+// Derived from BASE, never hardcoded: the desktop shell serves the page from
+// tauri://localhost, where a relative /api/v1 request reaches the shell itself
+// and every knowledge/world/engine call fails.
+const V1 = `${BASE}/v1`
 
 export async function fetchKnowledgeLayers() {
   const r = await fetch(`${V1}/knowledge/layers`)
@@ -774,7 +779,7 @@ export async function fetchCampaignStory(campaignId) {
 // calls never let the model decide an outcome, only describe one.
 // ---------------------------------------------------------------------------
 
-const ENGINE_V1 = '/api/v1'
+const ENGINE_V1 = V1
 
 /** A fresh request id: the engine treats a repeated id as a replay, not a retry. */
 function newRequestId() {
@@ -851,7 +856,7 @@ export async function submitTextAction(campaignId, text, options) {
  * renderer for streamed and non-streamed turns.
  */
 export async function submitTextActionStream(campaignId, text, options) {
-  const { requestId, narrate = true, onDelta, onResult, signal } =
+  const { requestId, narrate = true, onDelta, onResult, onSuggestions, signal } =
     options && typeof options === 'object' ? options : {}
   const r = await fetch(`${ENGINE_V1}/campaigns/${campaignId}/text-actions`, {
     method: 'POST',
@@ -892,6 +897,12 @@ export async function submitTextActionStream(campaignId, text, options) {
         result.suggestions = payload.suggestions
       }
       if (result && onResult) onResult(result)
+      return
+    }
+    if (frame.type === 'suggestions') {
+      // The scene arrives before the model's buttons; this frame upgrades them.
+      const list = Array.isArray(frame.suggestions) ? frame.suggestions : []
+      if (list.length && onSuggestions) onSuggestions(list)
       return
     }
     if (frame.type === 'error') {

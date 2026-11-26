@@ -281,6 +281,20 @@ def _effect_set_flag(kind: str, state: GameState, world: WorldDefinition, effect
     if not effect.target:
         return AppliedEffect(effect, False, "set_flag needs a target flag name")
     state.flags[effect.target] = effect.value
+    # Combat flags ARE the combat state: the rules engine writes them, while
+    # the API payload and the HUD read state.combat. Projecting here keeps one
+    # write path and one truth instead of maintaining two parallel stores.
+    if effect.target == "combat_active":
+        state.combat["active"] = bool(effect.value)
+    elif effect.target == "combat_target":
+        if effect.value:
+            state.combat["target_id"] = effect.value
+            state.combat["active"] = True
+        else:
+            state.combat.pop("target_id", None)
+            state.combat["active"] = False
+    elif effect.target == "combat_round":
+        state.combat["round"] = effect.value
     return AppliedEffect(effect, True, facts=[Fact("flag", effect.target, effect.value)])
 
 

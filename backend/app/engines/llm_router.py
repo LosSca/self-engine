@@ -1031,7 +1031,14 @@ class LLMRouter:
                 fb_api_base = self._get_api_base(self.config.fallback_provider)
                 fb_kwargs = {**kwargs}
                 fb_kwargs.setdefault("drop_params", True)
-                fb_kwargs.update(_reasoning_kwargs(self.config.fallback_provider, reasoning))
+                # Pass the fallback model: Spark needs extra_body, and the old
+                # call used the empty default, leaving thinking on for a fallback
+                # model whose narration would then stall behind the reasoning.
+                fb_kwargs.update(
+                    _reasoning_kwargs(
+                        self.config.fallback_provider, reasoning, fallback_model
+                    )
+                )
                 if fb_api_base:
                     fb_kwargs["api_base"] = fb_api_base
                     fb_kwargs["api_key"] = self._get_api_key(self.config.fallback_provider)

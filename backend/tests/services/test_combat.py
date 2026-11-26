@@ -185,3 +185,22 @@ async def test_defend_and_flee_resolve_with_rules(store):
 
 async def test_event_can_react_to_enemy_defeat(store):
     store.close()
+
+async def test_attack_then_defend_without_explicit_target(store):
+    """The HUD and the rules must agree on who the fight is with.
+
+    Regression for the review finding: attack wrote only flags, so a following
+    target-less defend was rejected as not_in_combat even though flee worked.
+    """
+    service = ActionService(store)
+    attack = await service.execute(_request("req-hit", "attack", "goblin"))
+    assert attack.status == "applied"
+
+    state = store.get_state("camp-1")
+    assert state.flags.get("combat_active") is True
+    assert state.combat.get("active") is True
+    assert state.combat.get("target_id") == "goblin"
+
+    defend = await service.execute(_request("req-guard", "defend"))
+    assert defend.status == "applied", defend.message
+    assert defend.code == "defended"

@@ -66,6 +66,32 @@ async def test_complete_uses_fallback_on_error(router):
 
 
 @pytest.mark.asyncio
+async def test_complete_fallback_spark_disables_thinking(router):
+    """The fallback call must know its own model, not the empty default."""
+    router.config.fallback_provider = LLMProvider.OPENAI
+    router.config.fallback_model = "spark-x2.6"
+    mock_response = MagicMock()
+    mock_response.choices = [MagicMock(message=MagicMock(content="Fallback response"))]
+    calls = []
+
+    async def side_effect(*args, **kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            raise Exception("Primary provider failed")
+        return mock_response
+
+    with patch("app.engines.llm_router.litellm.acompletion", side_effect=side_effect):
+        result = await router.complete(
+            messages=[{"role": "user", "content": "test"}], reasoning=False
+        )
+    assert result == "Fallback response"
+    fallback_kwargs = calls[1]
+    assert fallback_kwargs["model"].endswith("spark-x2.6")
+    assert fallback_kwargs["extra_body"] == {"thinking": {"type": "disabled"}}
+    assert "reasoning_effort" not in fallback_kwargs
+
+
+@pytest.mark.asyncio
 async def test_complete_reasoning_false_disables_deepseek_reasoning(router):
     mock_response = MagicMock()
     mock_response.choices = [MagicMock(message=MagicMock(content="ok"))]

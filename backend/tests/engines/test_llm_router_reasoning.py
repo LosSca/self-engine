@@ -29,6 +29,16 @@ def test_local_server_forwards_nothing():
     assert _reasoning_kwargs(LLMProvider.LOCAL, False) == {}
 
 
+def test_spark_uses_extra_body_instead_of_reasoning_effort():
+    # Spark ignores reasoning_effort; only extra_body reaches the vendor.
+    assert _reasoning_kwargs(LLMProvider.OPENAI, False, "spark-x2.6") == {
+        "extra_body": {"thinking": {"type": "disabled"}}
+    }
+    assert _reasoning_kwargs(
+        LLMProvider.OPENAI, False, "openai/spark-x2.6"
+    ) == {"extra_body": {"thinking": {"type": "disabled"}}}
+
+
 def test_reasoning_enabled_forwards_nothing_anywhere():
     for provider in LLMProvider:
         assert _reasoning_kwargs(provider, True) == {}

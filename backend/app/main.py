@@ -1,14 +1,35 @@
 import hmac
+import ipaddress
 import logging
 import mimetypes
 import os
+import re
+from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+
+# Load the repository .env explicitly, before app.config snapshots its fields and
+# before any route module reads API_TOKEN.  Relying on litellm's import-time
+# dotenv side effect made the token depend on whether a provider was configured;
+# a missing python-dotenv must be non-fatal, because the app can run from real
+# environment variables alone.
+try:
+    from dotenv import load_dotenv
+
+    for _env_file in (
+        Path(__file__).resolve().parents[2] / ".env",
+        Path(__file__).resolve().parents[1] / ".env",
+    ):
+        if _env_file.is_file():
+            load_dotenv(_env_file, override=False)
+except ImportError:  # pragma: no cover - python-dotenv is a declared dependency
+    pass
 
 from app.config import settings
 
@@ -35,7 +56,25 @@ try:
 except Exception:  # noqa: BLE001 - a broken credential row must not stop boot
     logging.getLogger(__name__).warning("could not apply stored provider credentials", exc_info=True)
 
-app = FastAPI(title="Project Lunar", version="0.5.0")
+@asynccontextmanager
+async def _lifespan(_app):
+    # Restore the model route the user picked in Settings before the first
+    # request: /api/settings only edits RAM, so a restart used to fall back to
+    # the .env default even though the choice was still in the prefs table.
+    # TestClient usually runs without lifespan and pytest sets
+    # PYTEST_CURRENT_TEST, which keeps the suite on its own temporary state.
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        _restore_route_from_prefs()
+    yield
+
+
+app = FastAPI(title="Project Lunar", version="0.5.0", lifespan=_lifespan)
+
+if not os.environ.get("API_TOKEN", "").strip():
+    logging.getLogger(__name__).warning(
+        "API_TOKEN is not set: any local process can drive this engine. "
+        "Keep the backend on 127.0.0.1, or set API_TOKEN before exposing it."
+    )
 
 # 允许的来源：vite dev（5173）与 vite preview（4173），localhost 和 127.0.0.1 两种写法
 # 都算——它们的差异只体现在 Origin 头里，漏一个就会让另一种访问方式被浏览器拦下。
@@ -56,6 +95,97 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+#: Host names that may reach the API without being configured.  IP literals are
+#: accepted too (see _host_allowed): a DNS-rebinding attack reaches this port
+#: through an attacker-controlled *name*, never through a bare address.
+_DEFAULT_HOSTS = {
+    "localhost",
+    "127.0.0.1",
+    "::1",
+    "testserver",
+    "test",  # httpx's ASGITransport default in the test suite
+    "tauri.localhost",
+}
+_CONFIGURED_HOSTS = {
+    h.strip().lower()
+    for h in os.environ.get("LUNAR_TRUSTED_HOSTS", "").split(",")
+    if h.strip()
+}
+
+
+def _host_header_name(request: Request) -> str:
+    raw = (request.headers.get("host") or "").strip().lower()
+    if raw.startswith("["):  # [::1]:8000
+        return raw[1 : raw.find("]")] if "]" in raw else raw
+    return raw.split(":")[0]
+
+
+def _host_allowed(request: Request) -> bool:
+    host = _host_header_name(request)
+    if not host:
+        return False
+    if host in _DEFAULT_HOSTS or host in _CONFIGURED_HOSTS:
+        return True
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return False
+
+
+@app.middleware("http")
+async def host_guard(request: Request, call_next):
+    """Reject Host headers that are neither loopback, an IP literal, nor configured.
+
+    The engine is bound to loopback by default, but a malicious web page can
+    still point its own domain at 127.0.0.1 (DNS rebinding) and drive the API
+    through the user's browser.  CORS does not stop that, because the page is
+    same-origin with itself.  Checking Host closes it; LAN users reach the API
+    by IP literal, and custom names go into LUNAR_TRUSTED_HOSTS.
+    """
+    if not _host_allowed(request):
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "invalid host header"},
+        )
+    return await call_next(request)
+
+
+_BROWSER_ORIGINS = {
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+}
+
+
+def _origin_allowed(request: Request, origin: str) -> bool:
+    """Allow CORS-listed origins, the desktop shell, and the request's own origin."""
+    if origin in _CORS_ORIGINS or origin in _BROWSER_ORIGINS:
+        return True
+    parsed = urlparse(origin)
+    host = (request.headers.get("host") or "").strip().lower()
+    return bool(parsed.scheme in {"http", "https"} and parsed.netloc and parsed.netloc.lower() == host)
+
+
+@app.middleware("http")
+async def browser_origin_guard(request: Request, call_next):
+    """Block cross-site writes even when API_TOKEN is unset.
+
+    A form/fetch from any website can POST to 127.0.0.1:8000 without reading the
+    response.  Browsers attach Origin to those requests, so requiring a known or
+    same-origin Origin turns that from a silent side effect into a 403.  Requests
+    without Origin (curl, scripts, health probes) are unaffected.
+    """
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        origin = (request.headers.get("origin") or "").strip()
+        if origin and not _origin_allowed(request, origin):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "cross-origin write blocked"},
+            )
+    return await call_next(request)
+
+
 app.include_router(scenarios_router, prefix="/api/scenarios", tags=["scenarios"])
 app.include_router(game_router, prefix="/api/game", tags=["game"])
 app.include_router(engine_router, prefix="/api/v1", tags=["engine"])
@@ -75,10 +205,10 @@ async def api_token_guard(request: Request, call_next):
 
     Known limit: when the gate is off, anything that can open a TCP connection
     to this port drives the engine - read every campaign, switch models, spend
-    provider credit. CORS does not help: it only constrains browsers, and only
-    when the request carries an Origin. That is why the documented bind is
-    127.0.0.1; binding 0.0.0.0 without also setting API_TOKEN publishes all of
-    it to the network.
+    provider credit. The host guard above blocks DNS rebinding and
+    browser_origin_guard blocks cross-site writes, but neither is authentication;
+    binding 0.0.0.0 without API_TOKEN is refused by launch.py.  If you start
+    uvicorn yourself, set API_TOKEN before exposing the port.
     """
     token = os.environ.get("API_TOKEN", "").strip()
     if request.method == "OPTIONS":
@@ -154,10 +284,16 @@ async def health_neo4j():
 
 
 class SettingsUpdateRequest(BaseModel):
-    provider: str = "deepseek"
-    model: str = "deepseek-v4-flash"
-    temperature: float = 0.85
-    max_tokens: int = 2000
+    """PATCH semantics: an omitted field is left untouched.
+
+    The old defaults made every partial update (for example the content-policy
+    switch) silently reset the active provider and model to DeepSeek.
+    """
+
+    provider: str | None = None
+    model: str | None = None
+    temperature: float | None = None
+    max_tokens: int | None = None
     # Content policy lives on the router rather than on a game session, so the
     # switch covers narration, generation and NPC speech alike.
     content_policy: str | None = None
@@ -188,41 +324,55 @@ def _normalise_policy(value: str | None) -> str | None:
 
 @app.post("/api/settings")
 def update_settings(req: SettingsUpdateRequest):
-    try:
-        provider = LLMProvider(req.provider)
-    except ValueError:
-        provider = LLMProvider.DEEPSEEK
     policy = _normalise_policy(req.content_policy)
-    _llm.config.temperature = req.temperature
-    _llm.config.max_tokens = req.max_tokens
+    if req.temperature is not None:
+        _llm.config.temperature = req.temperature
+    if req.max_tokens is not None:
+        _llm.config.max_tokens = req.max_tokens
     if policy is not None:
         _llm.config.content_policy = policy
     if req.nsfw_model is not None:
         _llm.config.nsfw_model = req.nsfw_model.strip() or None
     if req.local_fallback_on_refusal is not None:
         _llm.config.local_fallback_on_refusal = bool(req.local_fallback_on_refusal)
-    apply_model_policy(provider, req.model)
+
+    route_touched = req.provider is not None or req.model is not None
+    if route_touched:
+        if req.provider is None:
+            provider = _llm.config.primary_provider
+        else:
+            try:
+                provider = LLMProvider(req.provider)
+            except ValueError:
+                provider = LLMProvider.DEEPSEEK
+        current_model = _llm.config.orchestrator_model or _llm.config.primary_model
+        model = (req.model or current_model or "").strip()
+        apply_model_policy(provider, model)
+    else:
+        provider = _llm.config.primary_provider
     model = _llm.config.orchestrator_model or _llm.config.primary_model
-    stored = _save_prefs(
-        {
-            "provider": provider.value,
-            "model": model,
-            "temperature": req.temperature,
-            "max_tokens": req.max_tokens,
-            "content_policy": policy or _llm.config.content_policy,
-            "nsfw_mode": req.nsfw_mode,
-            "local_fallback_on_refusal": req.local_fallback_on_refusal,
-            "combat_enabled": req.combat_enabled,
-            "theme": req.theme,
-            "custom_model": req.custom_model,
-            "default_narrator_prompt": req.default_narrator_prompt,
-        }
-    )
+
+    # Only persist what this request actually changed; writing the whole body
+    # would re-stamp unrelated prefs with (possibly stale) defaults.
+    persisted = {
+        "provider": provider.value if route_touched else None,
+        "model": model if route_touched else None,
+        "temperature": req.temperature,
+        "max_tokens": req.max_tokens,
+        "content_policy": policy,
+        "nsfw_mode": req.nsfw_mode,
+        "local_fallback_on_refusal": req.local_fallback_on_refusal,
+        "combat_enabled": req.combat_enabled,
+        "theme": req.theme,
+        "custom_model": req.custom_model,
+        "default_narrator_prompt": req.default_narrator_prompt,
+    }
+    stored = _save_prefs(persisted)
     return {
         "status": "ok",
         "provider": provider.value,
         "model": model,
-        "content_policy": policy or _llm.config.content_policy,
+        "content_policy": _llm.config.content_policy,
         "prefs": stored,
     }
 
@@ -249,6 +399,35 @@ def _load_prefs() -> dict:
         return store.all()
     finally:
         store.close()
+
+
+def _restore_route_from_prefs() -> None:
+    """Re-apply the persisted model route at startup; never blocks boot."""
+    log = logging.getLogger(__name__)
+    try:
+        prefs = _load_prefs()
+    except Exception:  # noqa: BLE001 - an unreadable DB must not stop boot
+        log.warning("could not read saved preferences at startup", exc_info=True)
+        return
+    provider_name = str(prefs.get("provider") or "").strip().lower()
+    if provider_name:
+        try:
+            provider = LLMProvider(provider_name)
+        except ValueError:
+            log.warning("saved preference names an unknown provider: %s", provider_name)
+        else:
+            model = str(prefs.get("model") or _llm.config.orchestrator_model or "").strip()
+            apply_model_policy(provider, model)
+            log.info("restored saved model route: %s / %s", provider.value, model)
+    policy = str(prefs.get("content_policy") or "").strip()
+    if policy in POLICY_CHOICES:
+        _llm.config.content_policy = policy
+    temperature = prefs.get("temperature")
+    if isinstance(temperature, (int, float)):
+        _llm.config.temperature = float(temperature)
+    fallback = prefs.get("local_fallback_on_refusal")
+    if isinstance(fallback, bool):
+        _llm.config.local_fallback_on_refusal = fallback
 
 
 def _custom_route_model() -> str | None:
@@ -328,6 +507,47 @@ def list_providers():
     return {"providers": status()}
 
 
+#: Hosts that serve cloud instance credentials. A provider base URL pointing
+#: here would make "test connection" fetch the machine's own cloud identity.
+_BLOCKED_BASE_HOSTS = {
+    "169.254.169.254",
+    "metadata",
+    "metadata.google.internal",
+    "100.100.100.200",
+}
+
+
+def _validate_base_url(url: str) -> str:
+    """Reject base URLs that can only be an SSRF attempt.
+
+    Loopback and LAN addresses stay allowed: the local NInfer server and a
+    vendor endpoint on the same network are both legitimate. Only link-local
+    metadata services are refused, plus a hostname that literally names one.
+    """
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        raise HTTPException(status_code=400, detail="base_url 缺少主机名")
+    if host in _BLOCKED_BASE_HOSTS:
+        raise HTTPException(status_code=400, detail="base_url 指向云元数据地址，已拒绝")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return url
+    if ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+        raise HTTPException(status_code=400, detail="base_url 指向不允许的地址段")
+    return url
+
+
+def _safe_provider_error(exc: Exception) -> str:
+    """The exception text minus anything that looks like a credential."""
+    text = f"{type(exc).__name__}: {exc}"
+    text = re.sub(r"(?i)sk-[a-z0-9_\-]{4,}", "sk-***", text)
+    text = re.sub(r"(?i)(api[_-]?key\s*[=:]\s*)\S+", r"\1***", text)
+    text = re.sub(r"(?i)(bearer\s+)\S+", r"\1***", text)
+    return text[:300]
+
+
 @app.post("/api/providers/{provider}")
 def save_provider(provider: str, req: ProviderCredentialRequest):
     """Store a provider credential. The key is never returned."""
@@ -335,8 +555,11 @@ def save_provider(provider: str, req: ProviderCredentialRequest):
 
     if provider not in PROVIDERS:
         raise HTTPException(status_code=404, detail=f"unknown provider: {provider}")
-    if req.base_url is not None and req.base_url.strip() and not req.base_url.strip().startswith(("http://", "https://")):
-        raise HTTPException(status_code=400, detail="base_url 必须以 http:// 或 https:// 开头")
+    if req.base_url is not None and req.base_url.strip():
+        base_url = req.base_url.strip()
+        if not base_url.startswith(("http://", "https://")):
+            raise HTTPException(status_code=400, detail="base_url 必须以 http:// 或 https:// 开头")
+        _validate_base_url(base_url)
     store = CredentialStore()
     try:
         store.put(
@@ -427,7 +650,9 @@ async def test_provider(provider: str, req: ProviderTestRequest | None = None):
             }
         return {"status": "ok", "reply": text[:120]}
     except Exception as exc:  # noqa: BLE001 - the message is the whole point
-        return {"status": "error", "error": str(exc)[:400]}
+        # A raw exception can quote the Authorization header or the URL query;
+        # the settings panel only needs the reason, never the credential.
+        return {"status": "error", "error": _safe_provider_error(exc)}
 
 # ---------------------------------------------------------------------------
 # Desktop shell

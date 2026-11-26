@@ -87,3 +87,34 @@ def test_test_endpoint_reports_an_error_instead_of_raising(client, monkeypatch):
     assert resp.status_code == 200
     assert resp.json()["status"] == "error"
     assert "no key" in resp.json()["error"]
+
+def test_rejects_a_cloud_metadata_base_url(client):
+    resp = client.post(
+        "/api/providers/custom",
+        json={"base_url": "http://169.254.169.254/latest/meta-data", "api_key": "x"},
+    )
+    assert resp.status_code == 400
+    assert "元数据" in resp.json()["detail"]
+
+
+def test_allows_an_ordinary_vendor_base_url(client):
+    resp = client.post(
+        "/api/providers/custom",
+        json={"base_url": "https://vendor.example/v1", "api_key": "sk-1"},
+    )
+    assert resp.status_code == 200
+    client.delete("/api/providers/custom")
+
+
+def test_a_probe_error_does_not_echo_the_credential(client, monkeypatch):
+    async def boom(self, messages, **kwargs):
+        raise RuntimeError("401 for Authorization: Bearer sk-live-abcdefgh (api_key=sk-live-abcdefgh)")
+
+    from app.engines.llm_router import LLMRouter
+
+    monkeypatch.setattr(LLMRouter, "complete", boom)
+    body = client.post("/api/providers/deepseek/test", json={}).json()
+    assert body["status"] == "error"
+    assert "sk-live" not in body["error"]
+    assert "***" in body["error"]
+    assert "401" in body["error"]

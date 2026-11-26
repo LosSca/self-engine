@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState, useEffect, useRef } from 'react'
 import ReactMarkdown from 'react-markdown'
-import { Sparkles, Undo2, RefreshCw, UserRound, PanelRightOpen } from 'lucide-react'
+import { Sparkles, Undo2, RefreshCw, Square, UserRound, PanelRightOpen } from 'lucide-react'
 import { useGameStore } from '../store'
 import {
   streamAction,
@@ -173,6 +173,21 @@ function storyTitle(story) {
 }
 
 export default function GameCanvas() {
+  // One controller for whichever lane is writing: a second action (or the
+  // stop button) cancels the previous stream instead of leaving it to append
+  // prose over the next turn.
+  const streamAbortRef = useRef(null)
+  useEffect(() => () => streamAbortRef.current?.abort(), [])
+  const stopStreaming = () => {
+    if (!streamAbortRef.current) return
+    streamAbortRef.current.abort()
+    streamAbortRef.current = null
+    setStreaming(false)
+    appendMessage({
+      role: 'assistant',
+      content: '（已停止接收这一回合的叙述。行动可能已经提交，刷新页面可确认当前状态。）',
+    })
+  }
   const {
     messages,
     isStreaming,
@@ -557,39 +572,66 @@ export default function GameCanvas() {
   }
 
   const handleEngineAction = async (action, target) => {
+    streamAbortRef.current?.abort()
+    const controller = new AbortController()
+    streamAbortRef.current = controller
     setSuggestions([])
     appendMessage({ role: 'user', content: action })
     setStreaming(true)
     let streamed = false
+    let appliedEarly = false
+    let upgraded = null
+    const isCurrent = () => streamAbortRef.current === controller
     try {
       // 规则链路也认 @目标：把「对谁说话」写进行动文本，解析器才能绑定人物。
       const spoken = target?.name && !String(action).includes(`@${target.name}`)
         ? `${action} @${target.name}`
         : action
-      // 叙事一边生成一边落字：delta 直接追加到气泡。回合结束时 applyEngineResult
-      // 用清洗过的最终文本覆盖同一个气泡，并照旧刷新状态、事件与三选一。
+      // 叙事一边生成一边落字：delta 直接追加到气泡。
       const result = await submitTextActionStream(activeCampaignId, spoken, {
         onDelta: (chunk) => {
+          if (!isCurrent()) return
           streamed = true
           appendToLastMessage(chunk)
         },
+        onResult: (early) => {
+          // Server sends the scene as soon as the turn is committed; the
+          // model's three options arrive in a later frame. Render now so the
+          // player is not held at the skeleton for the option call.
+          if (!isCurrent() || appliedEarly) return
+          appliedEarly = true
+          applyEngineResult(early, { reuseLastMessage: streamed })
+          setStreaming(false)
+        },
+        onSuggestions: (list) => {
+          if (!isCurrent()) return
+          upgraded = list
+          setSuggestions(list)
+        },
+        signal: controller.signal,
       })
-      applyEngineResult(result, { reuseLastMessage: streamed })
-      // 规则链路把三选一放在响应体里（SSE 链路走 [SUGGESTIONS] 标签）。
-      if (Array.isArray(result?.suggestions) && result.suggestions.length) {
-        setSuggestions(result.suggestions)
+      if (!isCurrent()) return
+      if (!appliedEarly) applyEngineResult(result, { reuseLastMessage: streamed })
+      const finalSuggestions = upgraded?.length ? upgraded : result?.suggestions
+      if (Array.isArray(finalSuggestions) && finalSuggestions.length) {
+        setSuggestions(finalSuggestions)
       } else {
         // 被拒或这一轮没给建议时，别把玩家丢在空输入框前：按当前状态再取一次。
         const fallback = await fetchCampaignSuggestions(activeCampaignId).catch(() => [])
         if (fallback.length) setSuggestions(fallback)
       }
     } catch (err) {
+      // A superseded stream must not write into the turn that replaced it.
+      if (!isCurrent()) return
       appendMessage({
         role: 'assistant',
         content: `（规则引擎请求未成功返回：${err.message || err}。请刷新确认当前状态，避免重复提交。）`,
       })
     } finally {
-      setStreaming(false)
+      if (isCurrent()) {
+        streamAbortRef.current = null
+        setStreaming(false)
+      }
     }
   }
 
@@ -597,6 +639,9 @@ export default function GameCanvas() {
     if (engineLane.checked && engineLane.bound) {
       return handleEngineAction(action, target)
     }
+    streamAbortRef.current?.abort()
+    const controller = new AbortController()
+    streamAbortRef.current = controller
     setSuggestions([])
     appendMessage({ role: 'user', content: action })
     setStreaming(true)
@@ -634,13 +679,22 @@ export default function GameCanvas() {
       },
       onUsage: setLastUsage,
       onTrace: pushTrace,
+      signal: controller.signal,
       onDone: () => {
+        if (streamAbortRef.current === controller) streamAbortRef.current = null
         setStreaming(false)
         // Clear combat mode after response completes
         const COMBAT_CLEAR_DELAY_MS = 3000
         setTimeout(() => setCombatMode(false), COMBAT_CLEAR_DELAY_MS)
       },
-      onError: () => setStreaming(false),
+      onError: (err) => {
+        if (streamAbortRef.current !== controller) return
+        streamAbortRef.current = null
+        setStreaming(false)
+        if (err?.name === 'AbortError') {
+          appendMessage({ role: 'assistant', content: '（已停止接收这一回合的叙述。行动可能已经提交，刷新页面可确认当前状态。）' })
+        }
+      },
     })
   }
 
@@ -922,7 +976,17 @@ export default function GameCanvas() {
                 rulesLane={engineLane.checked && engineLane.bound}
               />
             </div>
-            <div className="pb-4 pr-4 md:pr-6">
+            <div className="pb-4 pr-4 md:pr-6 flex items-center gap-2">
+              {isStreaming && (
+                <button
+                  onClick={stopStreaming}
+                  title="停止接收这一回合的叙述"
+                  aria-label="停止生成"
+                  className="p-3 rounded-xl bg-white/5 border border-white/10 text-white/60 hover:text-amber-300 hover:border-amber-300/30 hover:bg-amber-300/10 transition-all"
+                >
+                  <Square size={16} />
+                </button>
+              )}
               <button
                 onClick={handleRewind}
                 disabled={engineLane.bound || isStreaming || rewinding || messages.length === 0}

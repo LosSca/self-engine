@@ -324,37 +324,42 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
       presence_penalty: presence === '' ? undefined : numOrNull(presence, -2, 2),
       frequency_penalty: frequency === '' ? undefined : numOrNull(frequency, -2, 2),
     }
+    const resolvedModel = provider === 'custom' ? customModel.trim() : model
     updateSettings({
       llmProvider: provider,
-      llmModel: model,
+      llmModel: resolvedModel,
       temperature: temp,
       maxTokens: tokens,
       combatEnabled: combat,
       nsfwMode: nsfw,
       refusalFallback: refusalFallbackOn,
     })
+    // Each request can fail on its own; report what actually failed instead of
+    // showing "已保存" whenever the local store changed (the old behaviour).
+    const failures = []
     try {
       // 先落后端：内容策略要让路由立刻按新策略发请求。
       await updateContentPolicy({ nsfwMode: nsfw, refusalFallback: refusalFallbackOn })
     } catch {
-      // Kept locally regardless; the backend keeps its previous policy.
+      failures.push('内容策略')
     }
     try {
       // provider=openai is how the router reaches a custom compatible endpoint;
       // it decides which base URL and key to use from .env.
       await updateModelRoute({
         provider: provider === 'custom' ? 'openai' : provider,
-        model: provider === 'custom' ? customModel.trim() : model,
+        model: resolvedModel,
         temperature: temp,
         maxTokens: tokens,
       })
     } catch (err) {
+      failures.push('模型路由')
       setModelError(err?.message || '保存模型设置失败')
     }
     try {
       await savePrefs(prefs)
     } catch {
-      // 后端不可用时设置仍留在本机 localStorage，不会丢。
+      failures.push('偏好设置')
     }
     if (activeCampaignId) {
       try {
@@ -374,6 +379,11 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
       }
     }
     setBusy(false)
+    if (failures.length) {
+      setSaved(false)
+      setModelError(`以下设置未能写入后端：${failures.join('、')}（本机副本仍已更新）`)
+      return
+    }
     setSaved(true)
     setTimeout(() => setSaved(false), 2000)
   }

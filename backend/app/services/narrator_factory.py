@@ -116,12 +116,58 @@ def _cloud_configured(name: str) -> bool:
     return False
 
 
+def _active_config():
+    """The live router config, or a fresh default when nothing has been set.
+
+    The settings panel edits one shared LLMRouter in routes_game; narration used
+    to build a second router from LLMConfig() defaults, so a model chosen in the
+    UI drove the options lane but not the narrative lane.
+    """
+    from app.engines.llm_router import LLMConfig
+
+    try:
+        from app.api.routes_game import _llm
+
+        return _llm.config
+    except Exception:  # noqa: BLE001 - diagnostics must never break a request
+        return LLMConfig()
+
+
+def _route_was_explicitly_chosen() -> bool:
+    """True when /api/settings (or restored prefs) changed provider or model."""
+    from app.engines.llm_router import LLMConfig
+
+    active = _active_config()
+    default = LLMConfig()
+    return (
+        active.primary_provider != default.primary_provider
+        or (active.orchestrator_model or active.primary_model)
+        != (default.orchestrator_model or default.primary_model)
+    )
+
+
+def _provider_configured(name: str) -> bool:
+    if name == "local":
+        return local_llm_reachable()
+    if name == "openai":
+        from app.engines.llm_router import custom_route_available
+
+        return _cloud_configured(name) or custom_route_available()
+    return _cloud_configured(name)
+
+
 def _provider_name() -> str:
     from app.engines.llm_router import LLMConfig, LLMProvider
 
     explicit = _env("ENGINE_LLM_PROVIDER").lower()
     if explicit:
         return explicit
+    # An explicit selection in the UI is a decision; only fall through when that
+    # provider has no usable credential.
+    if _route_was_explicitly_chosen():
+        active = _active_config().primary_provider.value
+        if _provider_configured(active):
+            return active
     if local_llm_reachable():
         return "local"
     from app.engines.llm_router import custom_route_available
@@ -176,6 +222,19 @@ def build_router(provider: Optional[str] = None):
     )
 
     name = (provider or _provider_name()).strip().lower()
+    active = _active_config()
+    # Reuse the live route (custom endpoint model included) instead of the
+    # built-in catalogue when the caller did not name a different provider.
+    if (
+        provider is None
+        and not _env("ENGINE_LLM_PROVIDER")
+        and name not in ("default", "local")
+        and name == active.primary_provider.value
+        and _route_was_explicitly_chosen()
+    ):
+        from dataclasses import replace
+
+        return LLMRouter(replace(active))
     config = LLMConfig()
     if name != "default":
         selected = LLMProvider(name)

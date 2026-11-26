@@ -1622,7 +1622,7 @@ class RulesEngine:
     ) -> Tuple[Optional[EntityDef], Optional[CombatantState], Optional[RuleOutcome]]:
         entities = {entity.id: entity for entity in world.entities}
         if not target_id:
-            current = state.combat.get("target_id")
+            current = state.combat.get("target_id") or state.flags.get("combat_target")
             entity = entities.get(current) if current else None
             if entity is None:
                 return None, None, RuleOutcome(

@@ -703,14 +703,16 @@ def _executable_options(
         return []
     try:
         from app.engines.action_registry import all_actions
+        from app.engines.rules_engine import RulesEngine
         from app.services.text_action_service import PARSE_FAILURES, TextActionParser
 
         world = _load_world_for_campaign(campaign_id)
         state = _load_state_for_campaign(campaign_id)
         if world is None or state is None:
-            return [dict(o) for o in options if isinstance(o, Mapping)]
+            return []
         specs = {spec.name: spec for spec in all_actions()}
         parser = TextActionParser()
+        rules = RulesEngine()
         kept: list[Dict[str, Any]] = []
         for option in options:
             if not isinstance(option, Mapping):
@@ -721,11 +723,24 @@ def _executable_options(
             spec = specs.get(parsed.action)
             if spec is not None and getattr(spec, "target", "") == "required" and not parsed.target_id:
                 continue
+            # Parsing only proves the sentence names something real. The rules
+            # engine is the same pure predicate the click will run, so evaluating
+            # it here is what stops a button the engine is certain to refuse
+            # (locked door without the key, item that is not in this room).
+            outcome = rules.evaluate(
+                world, state, parsed.action, parsed.target_id, parsed.params
+            )
+            if not outcome.ok:
+                continue
             kept.append(dict(option))
         return kept
-    except Exception:  # noqa: BLE001 - verification is a filter, never a blocker
-        logger.debug("option verification unavailable for %s", campaign_id, exc_info=True)
-        return [dict(o) for o in options if isinstance(o, Mapping)]
+    except Exception:  # noqa: BLE001 - filtering must not publish unverified buttons
+        logger.warning(
+            "option verification unavailable for %s; falling back to rule options",
+            campaign_id,
+            exc_info=True,
+        )
+        return []
 
 
 def _story_hint(world: Any, state: Any) -> Dict[str, Any]:
@@ -784,7 +799,9 @@ def _load_state_for_campaign(campaign_id: str):
         return None
 
 
-async def _text_action_payload_async(campaign_id: str, result: Any) -> Any:
+async def _text_action_payload_async(
+    campaign_id: str, result: Any, *, include_model: bool = True
+) -> Any:
     """The turn envelope, with the next three options written by the model.
 
     The rule suggestions are built first and kept as the fallback, then the
@@ -792,10 +809,19 @@ async def _text_action_payload_async(campaign_id: str, result: Any) -> Any:
     real exits, doors, items and people plus the verbs the rules know). Every
     option it returns is checked against that pack, so a made-up target is
     dropped instead of becoming a button the engine would refuse.
+
+    With include_model=False this returns the rules-only envelope; the
+    streaming lane sends that frame first and upgrades the buttons later, so a
+    12-second model call no longer holds back the scene the player earned.
     """
     payload = _text_action_payload(campaign_id, result)
-    if not isinstance(payload, dict):
+    if not isinstance(payload, dict) or not include_model:
         return payload
+    return await _augment_payload_with_model(campaign_id, payload)
+
+
+async def _augment_payload_with_model(campaign_id: str, payload: dict) -> dict:
+    """Replace the envelope's rule options with verified model options."""
     rules = payload.get("suggestions") or []
     try:
         from app.services.suggestions import allowed_targets, room_guidance
@@ -821,6 +847,7 @@ async def _text_action_payload_async(campaign_id: str, result: Any) -> Any:
             _turn_router(), guidance, fallback=(), stats=stats, **chosen
         )
         executable = _executable_options(campaign_id, written)
+        model_kept = bool(executable)
         if len(executable) < chosen["count"]:
             executable = merge_options(
                 executable,
@@ -829,7 +856,9 @@ async def _text_action_payload_async(campaign_id: str, result: Any) -> Any:
                 limit=chosen["count"],
             )
         payload["suggestions"] = executable
-        payload["suggestions_source"] = "model" if executable and written else "rules"
+        # "model" means at least one model option survived verification; once
+        # they are all filtered this is a rules list even if the model replied.
+        payload["suggestions_source"] = "model" if model_kept else "rules"
     except Exception:  # noqa: BLE001 - options must never break a turn
         logger.debug("model suggestions unavailable for %s", campaign_id, exc_info=True)
     return payload
@@ -971,8 +1000,28 @@ def _stream_text_action(campaign_id: str, request: TextActionBody) -> StreamingR
                     yield _sse_json({"type": "error", "message": str(error) or error.__class__.__name__, "code": "failed"})
                 yield _sse_json({"type": "done"})
                 return
-            payload = await _text_action_payload_async(campaign_id, task.result())
+            payload = await _text_action_payload_async(
+                campaign_id, task.result(), include_model=False
+            )
             yield _sse_json({"type": "result", "payload": payload})
+            # The player already has the scene and rules-derived buttons. Ask
+            # the model during this same response and upgrade the buttons when
+            # it answers; a timeout leaves the rules ones in place.
+            try:
+                payload = await _augment_payload_with_model(campaign_id, payload)
+                yield _sse_json(
+                    {
+                        "type": "suggestions",
+                        "suggestions": payload.get("suggestions") or [],
+                        "source": payload.get("suggestions_source") or "rules",
+                    }
+                )
+            except Exception:  # noqa: BLE001 - the rules options already stand
+                logger.debug(
+                    "model suggestions failed for streamed turn %s",
+                    campaign_id,
+                    exc_info=True,
+                )
             yield _sse_json({"type": "done"})
         finally:
             if not task.done():

@@ -404,11 +404,28 @@ class GameStateStore:
     # ------------------------------------------------------------------ state
     def get_state(self, campaign_id: str) -> Optional[GameState]:
         row = self._conn.execute(
-            "SELECT state_json FROM campaign_state WHERE campaign_id = ?", (campaign_id,)
+            "SELECT version, state_json FROM campaign_state WHERE campaign_id = ?",
+            (campaign_id,),
         ).fetchone()
         if row is None:
             return None
-        return GameState.model_validate_json(row["state_json"])
+        state = GameState.model_validate_json(row["state_json"])
+        # The column is the value every writer compare-and-sets against, so it is
+        # the truth for optimistic concurrency. A post-commit recap used to be
+        # able to write stale JSON without touching this column (see
+        # record_turn_outcome); trust the column and make any old drift visible
+        # instead of silently returning a version that no writer can commit.
+        db_version = int(row["version"])
+        if state.version != db_version:
+            logger.warning(
+                "campaign %s: state_json says version=%s but column says %s;"
+                " using the column",
+                campaign_id,
+                state.version,
+                db_version,
+            )
+            state.version = db_version
+        return state
 
     def bind_campaign(
         self,
@@ -637,16 +654,41 @@ class GameStateStore:
                 return False
             version = int(row["version"])
             if text:
-                state = GameState.model_validate_json(row["state_json"])
-                state.summary = _append_bounded_recap(
-                    state.summary, text, RECAP_CHAR_BUDGET
-                )
-                updated = self._conn.execute(
-                    "UPDATE campaign_state SET state_json = ?, updated_at = ?"
-                    " WHERE campaign_id = ?",
-                    (state.model_dump_json(), _now(), campaign_id),
-                )
-                written = written or updated.rowcount > 0
+                # The recap must not overwrite a turn that committed between the
+                # SELECT above and this UPDATE: that is a lost update of the
+                # whole state (turn, flags, inventory), not just a missing line
+                # of prose. Retry against the newest version; if writers keep
+                # winning, drop the recap rather than clobber their state.
+                for _ in range(3):
+                    state = GameState.model_validate_json(row["state_json"])
+                    state.summary = _append_bounded_recap(
+                        state.summary, text, RECAP_CHAR_BUDGET
+                    )
+                    updated = self._conn.execute(
+                        "UPDATE campaign_state SET state_json = ?, updated_at = ?"
+                        " WHERE campaign_id = ? AND version = ?",
+                        (state.model_dump_json(), _now(), campaign_id, version),
+                    )
+                    if updated.rowcount:
+                        written = True
+                        break
+                    # Drop the failed statement's transaction before re-reading,
+                    # otherwise SQLite keeps the snapshot taken at the UPDATE and
+                    # every retry sees the same stale version.
+                    self._conn.rollback()
+                    row = self._conn.execute(
+                        "SELECT version, state_json FROM campaign_state"
+                        " WHERE campaign_id = ?",
+                        (campaign_id,),
+                    ).fetchone()
+                    if row is None:
+                        return False
+                    version = int(row["version"])
+                else:
+                    logger.error(
+                        "campaign %s: recap dropped after 3 version conflicts",
+                        campaign_id,
+                    )
             for event in events:
                 event_type = str(event.get("event_type") or "")
                 if not event_type:
@@ -737,7 +779,7 @@ class GameStateStore:
             return 0
         keep = set(versions[:SNAPSHOT_KEEP_RECENT])
         keep.update(v for v in versions if v < SNAPSHOT_KEEP_OLDEST)
-        oldest_kept = max(keep) if keep else 0
+        oldest_kept = min(keep) if keep else 0
         for version in versions:
             if version in keep:
                 continue

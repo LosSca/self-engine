@@ -256,3 +256,57 @@ def test_enabled_advisor_receives_the_router_directly(monkeypatch):
     monkeypatch.setenv("ENGINE_INTENT_ADVISOR", "1")
     monkeypatch.setattr(narrator_factory, "build_router", lambda: router)
     assert routes_engine._build_advisor().router is router
+
+def test_a_route_chosen_in_settings_drives_narration(monkeypatch):
+    """The options lane and the narrative lane must use the same model."""
+    from app.api.routes_game import _llm
+    from app.engines.llm_router import LLMProvider
+
+    saved = (
+        _llm.config.primary_provider,
+        _llm.config.primary_model,
+        _llm.config.orchestrator_model,
+    )
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    _llm.config.primary_provider = LLMProvider.OPENAI
+    _llm.config.primary_model = "gpt-5.6-sol"
+    _llm.config.orchestrator_model = "spark-x2.6"
+    try:
+        assert narrator_factory._provider_name() == "openai"
+        router = narrator_factory.build_router()
+        assert router.config.primary_provider == LLMProvider.OPENAI
+        assert router.config.orchestrator_model == "spark-x2.6"
+    finally:
+        (
+            _llm.config.primary_provider,
+            _llm.config.primary_model,
+            _llm.config.orchestrator_model,
+        ) = saved
+
+
+def test_explicit_engine_provider_ignores_a_leftover_live_route(monkeypatch):
+    """ENGINE_LLM_PROVIDER names a provider; a route left in the shared router
+    by another lane (settings, prefs restore, or a previous test) must not
+    silently substitute its model."""
+    from app.api.routes_game import _llm
+    from app.engines.llm_router import LLMProvider
+
+    saved = (
+        _llm.config.primary_provider,
+        _llm.config.primary_model,
+        _llm.config.orchestrator_model,
+    )
+    _llm.config.primary_provider = LLMProvider.OPENAI
+    _llm.config.primary_model = "gpt-5.6-sol"
+    _llm.config.orchestrator_model = "spark-x2.6"
+    try:
+        monkeypatch.setenv("ENGINE_LLM_PROVIDER", "openai")
+        router = narrator_factory.build_router()
+        assert router.config.primary_provider == LLMProvider.OPENAI
+        assert router.config.primary_model == "gpt-5.6-sol"
+    finally:
+        (
+            _llm.config.primary_provider,
+            _llm.config.primary_model,
+            _llm.config.orchestrator_model,
+        ) = saved

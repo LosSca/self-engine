@@ -645,6 +645,34 @@ def run_neo4j_tool(action: str) -> int:
     return subprocess.call([_sys.executable, str(script), action])
 
 
+def _configured_api_token() -> str:
+    """API_TOKEN from the environment, or from the .env files the backend reads.
+
+    launch.py may run under a bare system Python without python-dotenv, so this
+    does a deliberately small KEY=VALUE parse instead of importing it.  The
+    backend's own loader stays authoritative; this is only the pre-flight check.
+    """
+    token = os.environ.get("API_TOKEN", "").strip()
+    if token:
+        return token
+    for path in (ROOT / ".env", BACKEND / ".env"):
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#") or "=" not in stripped:
+                continue
+            name, _, value = stripped.partition("=")
+            if name.strip() != "API_TOKEN":
+                continue
+            value = value.strip().strip('"').strip("'")
+            if value:
+                return value
+    return ""
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="launch.py",
@@ -737,6 +765,15 @@ def main(argv: list[str] | None = None) -> int:
         name, _, value = item.partition("=")
         if name:
             os.environ[name] = value
+
+    # 非环回绑定必须带令牌：否则同一网段的任何设备（或恶意网页经 DNS
+    # rebinding）都能直接读写存档、切模型、花掉 provider 额度。以前只打印
+    # 一行警告，照常启动；这里改成拒绝启动，把默认值真正变成安全默认。
+    if host not in {"127.0.0.1", "localhost", "::1"} and not _configured_api_token():
+        say("[错误] --host %s 会把后端暴露到本机之外，但 API_TOKEN 未设置。" % host)
+        say("       先设置 API_TOKEN=<一段随机字符串>（环境变量或仓库根目录的 .env），")
+        say("       再重新启动；浏览器端在设置页填入同一个令牌。")
+        return 2
 
     # 内部模式：本进程就是这个服务（由窗口模式自我重启产生）。
     if args.run_backend:

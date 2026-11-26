@@ -980,7 +980,9 @@ class ActionService:
             # written (the failed transaction also rolled back the request
             # row), so the same request_id can safely be decided again
             # from the new state; no side effect can be applied twice.
-            retried = await self._retry_on_conflict(request, payload, attempts=1)
+            retried = await self._retry_on_conflict(
+                request, payload, attempts=1, on_delta=on_delta
+            )
             if retried is not None:
                 return retried
             return self._conflict(request, payload, exc)
@@ -1232,7 +1234,11 @@ class ActionService:
             logger.warning("settled sink failed for %s", campaign_id, exc_info=True)
 
     async def _retry_on_conflict(
-        self, request: ActionRequest, payload: Dict[str, Any], attempts: int
+        self,
+        request: ActionRequest,
+        payload: Dict[str, Any],
+        attempts: int,
+        on_delta: Optional[Callable[[str], None]] = None,
     ) -> Optional[ActionResult]:
         """Re-decide one write that lost a race, at most ``attempts`` times."""
         for _ in range(attempts):
@@ -1247,7 +1253,15 @@ class ActionService:
             )
             if not outcome.ok:
                 return None
-            result, new_state, events, _, _, schedules, fired_ids = await self._apply(
+            (
+                result,
+                new_state,
+                events,
+                context_entries,
+                narration_input,
+                schedules,
+                fired_ids,
+            ) = await self._apply(
                 request, payload, state, world, outcome, record_rejection=False
             )
             if result.status != "applied":
@@ -1267,11 +1281,22 @@ class ActionService:
                 continue
             except sqlite3.IntegrityError:
                 return self._replay(request, payload)
-            # The retried turn answers with the committed result and no prose.
-            # _apply never calls the narrator, so a retry costs nothing; the
-            # prose for the turn that actually landed is written by whoever
-            # won the race.
+            # The retried turn is durable, so it gets the same prose as any
+            # other committed turn: the request that won the race described a
+            # different action, and returning this one without narration left
+            # the player looking at a scene that never mentioned what happened.
             result.message = (result.message + " (re-resolved after a concurrent change)").strip()
+            result = await self._narrate_committed(
+                request,
+                result,
+                new_state,
+                narration_input,
+                context_entries=context_entries,
+                on_delta=on_delta,
+            )
+            self._notify_settled(
+                request.campaign_id, new_state, getattr(result, "narrative", None)
+            )
             return result
         return None
 

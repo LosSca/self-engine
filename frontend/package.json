@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/check-hook-order.mjs && vite build",
+    "build": "node scripts/check-api-base.mjs && node scripts/check-hook-order.mjs && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
+    "check:api-base": "node scripts/check-api-base.mjs",
     "check:hooks": "node scripts/check-hook-order.mjs",
     "check:agents": "node scripts/check-agent-wiring.mjs"
   },

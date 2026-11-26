@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import './styles/light.css'
 import { applyTheme, getStoredTheme } from './lib/theme'
+import { BASE } from './api'
 import App from './App.jsx'
 
 // 主题必须在首帧渲染前落到 <html data-theme>，否则会先闪一下深色。
@@ -55,7 +56,9 @@ const nativeFetch = window.fetch.bind(window)
 window.fetch = (input, init = {}) => {
   const token = readApiToken()
   const url = typeof input === "string" ? input : input?.url || ""
-  if (token && url.startsWith("/api")) {
+  // Desktop injects an absolute API base, so matching only "/api" silently
+  // dropped the token there. BASE is "/api" in the browser.
+  if (token && (url.startsWith("/api") || url.startsWith(BASE))) {
     const headers = new Headers(init.headers || undefined)
     if (!headers.has("Authorization")) headers.set("Authorization", `Bearer ${token}`)
     init = { ...init, headers }
