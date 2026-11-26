@@ -429,6 +429,22 @@ def _load_prefs() -> dict:
         store.close()
 
 
+def _prefs_snapshot() -> dict:
+    """Preferences plus the newest write time.
+
+    The client needs the timestamp to decide whether the backend copy is newer
+    than its own: applying an older snapshot would silently undo a setting the
+    user just changed on this machine.
+    """
+    from app.db.prefs_store import get_prefs_store
+
+    store = get_prefs_store()
+    try:
+        return {"prefs": store.all(), "updated_at": store.latest_updated_at()}
+    finally:
+        store.close()
+
+
 def _restore_route_from_prefs() -> None:
     """Re-apply the persisted model route at startup; never blocks boot."""
     log = logging.getLogger(__name__)
@@ -475,7 +491,7 @@ class PrefsUpdateRequest(BaseModel):
 
 @app.get("/api/prefs")
 def get_prefs():
-    return {"prefs": _load_prefs()}
+    return _prefs_snapshot()
 
 
 @app.post("/api/prefs")

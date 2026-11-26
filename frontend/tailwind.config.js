@@ -4,7 +4,12 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        serif: ['Lora', 'Georgia', 'serif'],
+        // 不引远程字体（桌面 CSP 只允许 'self'）：西文用系统衬线，中文落到
+        // 系统自带的宋/明体，各自有就渲染，没有就继续往下退。
+        serif: [
+          'Georgia', '"Times New Roman"', '"Songti SC"', '"Source Han Serif SC"',
+          '"Noto Serif CJK SC"', 'SimSun', 'serif',
+        ],
       },
       colors: {
         lunar: {

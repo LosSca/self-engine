@@ -43,10 +43,14 @@ const STORAGE_KEY = 'lunar_sidebarCollapsed'
 function useCollapsed() {
   const [collapsed, setCollapsed] = useState(() => {
     try {
-      return localStorage.getItem(STORAGE_KEY) === '1'
+      const stored = localStorage.getItem(STORAGE_KEY)
+      if (stored === '1') return true
+      if (stored === '0') return false
     } catch {
-      return false
+      // 存储不可用时退到「小屏默认收起」的启发式
     }
+    // 没有存过偏好：手机上直接收成图标条，否则 196px 的边栏会吃掉大半屏。
+    return typeof window !== 'undefined' && window.innerWidth < 640
   })
   useEffect(() => {
     try {
@@ -154,7 +158,10 @@ export default function Sidebar({ variant = 'app', activeTool, onTool, traces = 
     <aside
       data-testid="app-sidebar"
       className={`flex-none flex flex-col h-full bg-[#efece6] border-r border-white/10 transition-[width] duration-200 ${
-        collapsed ? 'w-[60px]' : 'w-[196px]'
+        collapsed
+          ? 'w-[60px]'
+          // 小屏展开时盖在正文上，不再和叙事抢横向空间；收起状态仍是常驻图标条。
+          : 'w-[196px] max-sm:fixed max-sm:inset-y-0 max-sm:left-0 max-sm:z-40 max-sm:shadow-2xl'
       }`}
     >
       {/* 品牌区 */}

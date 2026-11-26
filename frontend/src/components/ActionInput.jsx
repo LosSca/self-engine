@@ -62,9 +62,14 @@ export default function ActionInput({ onSubmit, disabled, draft, rulesLane = fal
     const handleGlobalKey = (e) => {
       const tag = (e.target?.tagName || '').toLowerCase()
       const typing = tag === 'input' || tag === 'textarea' || e.target?.isContentEditable
-      // Double space pauses the story anywhere on the page (inside the input it
-      // would fight with real typing, so there it is ignored).
-      if (e.code === 'Space' && !typing && !e.repeat) {
+      // 双击空格只在「没有聚焦任何控件」时生效：焦点在按钮/链接上时空格是
+      // 激活控件（会顺手再提交一回合），焦点在下拉里时也不该打断。
+      const onControl = typeof e.target?.closest === 'function' && e.target.closest(
+        'button, a, select, option, [role="button"], [role="link"], [role="checkbox"], [role="switch"], [role="tab"], [role="menuitem"], [contenteditable="true"]',
+      )
+      const active = typeof document !== 'undefined' ? document.activeElement : null
+      const focusFree = !active || active === document.body || active === document.documentElement
+      if (e.code === 'Space' && !typing && !onControl && focusFree && !e.repeat) {
         if (disabled) return
         const now = Date.now()
         if (now - lastSpaceRef.current < 450) {
@@ -215,6 +220,7 @@ export default function ActionInput({ onSubmit, disabled, draft, rulesLane = fal
               if (t.id === 'CONTINUE') setText('')
             }}
             title={t.description}
+            aria-pressed={type === t.id}
             className={`px-4 py-2.5 sm:py-1.5 rounded-lg text-xs font-bold uppercase tracking-widest transition-all duration-200 min-h-[44px] sm:min-h-0
               ${type === t.id
                 ? 'bg-white/10 text-white border border-white/20 shadow-[0_0_10px_rgba(99,102,241,0.2)]'

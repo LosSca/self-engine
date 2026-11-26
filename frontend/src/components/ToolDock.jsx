@@ -1,19 +1,22 @@
 import { useState, lazy, Suspense } from 'react'
-import { X, ArrowRight } from 'lucide-react'
-import CharacterProfilePanel from './CharacterProfilePanel'
-import PlotGeneratorPanel from './PlotGeneratorPanel'
-import TimeskipModal from './TimeskipModal'
-import NpcInspector from './NpcInspector'
-import MemoryInspector from './MemoryInspector'
-import InventoryPanel from './InventoryPanel'
-import JournalPanel from './JournalPanel'
-import StoryProgressPanel from './StoryProgressPanel'
-import DevtoolsPanel from './DevtoolsPanel'
-import WorldStudio from './WorldStudio'
-import SettingsPanel from './SettingsPanel'
-import NarrativeStudio from './NarrativeStudio'
-import ActionPreviewPanel from './ActionPreviewPanel'
+import { X } from 'lucide-react'
 
+// 面板个个都是编辑器（WorldStudio 三千多行、WorldMapGraph 带 300KB 的 d3），
+// 却全部挤进游玩首屏的 chunk。改成点开哪个下哪个：每块编辑器只在真的需要时
+// 付出下载与解析代价，进游戏的包只留下外壳。
+const CharacterProfilePanel = lazy(() => import('./CharacterProfilePanel'))
+const PlotGeneratorPanel = lazy(() => import('./PlotGeneratorPanel'))
+const TimeskipModal = lazy(() => import('./TimeskipModal'))
+const NpcInspector = lazy(() => import('./NpcInspector'))
+const MemoryInspector = lazy(() => import('./MemoryInspector'))
+const InventoryPanel = lazy(() => import('./InventoryPanel'))
+const JournalPanel = lazy(() => import('./JournalPanel'))
+const StoryProgressPanel = lazy(() => import('./StoryProgressPanel'))
+const DevtoolsPanel = lazy(() => import('./DevtoolsPanel'))
+const WorldStudio = lazy(() => import('./WorldStudio'))
+const SettingsPanel = lazy(() => import('./SettingsPanel'))
+const NarrativeStudio = lazy(() => import('./NarrativeStudio'))
+const ActionPreviewPanel = lazy(() => import('./ActionPreviewPanel'))
 // 地图看一眼才用到，ForceGraph2D 连同 d3 有 300KB+，不能压在游玩首屏上。
 const WorldMapModal = lazy(() => import('./WorldMapModal'))
 
@@ -33,6 +36,11 @@ const TITLES = {
   narrative: '叙事与选项',
   preview: '行动预演',
 }
+
+// 面板 chunk 下载期间的占位：高度撑住，避免点开时抽屉高度跳一下。
+const DockFallback = () => (
+  <div className="px-5 py-6 text-[11px] text-[#8a857c]">载入面板…</div>
+)
 
 /**
  * 右侧工具面板区。所有游戏内工具都在这里就地展开，不再弹全屏模态，
@@ -56,7 +64,11 @@ export default function ToolDock({ tool, onClose, campaignId, context }) {
     <aside
       data-testid="tool-dock"
       className={`flex-none flex flex-col h-full border-l border-white/10 bg-[#efece6] overflow-hidden transition-[width] duration-200 ${
-        open ? 'w-[380px] xl:w-[420px]' : 'w-0'
+        open
+          // 手机上不再从正文里挤 380px，而是盖在正文右侧的抽屉上（左侧留出
+          // 收起的边栏宽度）。桌面仍然是固定宽度的并排栏。
+          ? 'w-[380px] xl:w-[420px] max-sm:fixed max-sm:inset-y-0 max-sm:right-0 max-sm:z-40 max-sm:w-[min(420px,calc(100vw-60px))] max-sm:shadow-2xl'
+          : 'w-0'
       }`}
     >
       {open && (
@@ -82,21 +94,21 @@ export default function ToolDock({ tool, onClose, campaignId, context }) {
           <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
             {/* 组件自身仍是模态形态：这里把它压缩成停靠内容 */}
             <div className="tool-dock-host">
-              {active === 'character' && <CharacterProfilePanel {...panelProps} campaignId={campaignId} onClose={closeAll} />}
-              {active === 'inventory' && (
-                <InventoryPanel
-                  {...panelProps}
-                  campaignId={campaignId}
-                  inventory={context.inventory}
-                  setInventory={context.setInventory}
-                  engineBound={context.engineBound}
-                  onEngineAction={context.onEngineAction}
-                  busy={context.busy}
-                  onClose={closeAll}
-                />
-              )}
-              {active === 'map' && (
-                <Suspense fallback={null}>
+              <Suspense fallback={<DockFallback />}>
+                {active === 'character' && <CharacterProfilePanel {...panelProps} campaignId={campaignId} onClose={closeAll} />}
+                {active === 'inventory' && (
+                  <InventoryPanel
+                    {...panelProps}
+                    campaignId={campaignId}
+                    inventory={context.inventory}
+                    setInventory={context.setInventory}
+                    engineBound={context.engineBound}
+                    onEngineAction={context.onEngineAction}
+                    busy={context.busy}
+                    onClose={closeAll}
+                  />
+                )}
+                {active === 'map' && (
                   <WorldMapModal
                     {...panelProps}
                     campaignId={campaignId}
@@ -105,57 +117,57 @@ export default function ToolDock({ tool, onClose, campaignId, context }) {
                     busy={context.busy}
                     onClose={closeAll}
                   />
-                </Suspense>
-              )}
-              {active === 'journal' && (
-                <JournalPanel {...panelProps} entries={context.journal} onRefresh={context.refreshJournal} onClose={closeAll} />
-              )}
-              {active === 'story' && (
-                <StoryProgressPanel
-                  {...panelProps}
-                  story={context.campaignStory}
-                  engineBound={context.engineBound}
-                  onRefresh={context.refreshStory}
-                  onClose={closeAll}
-                />
-              )}
-              {active === 'plotgen' && (
-                <PlotGeneratorPanel {...panelProps} campaignId={campaignId} language={context.language} onClose={closeAll} />
-              )}
-              {active === 'timeskip' && (
-                <TimeskipModal {...panelProps} campaignId={campaignId} onTimeskip={context.onTimeskip} onClose={closeAll} />
-              )}
-              {active === 'npc' && <NpcInspector {...panelProps} campaignId={campaignId} onClose={closeAll} />}
-              {active === 'memory' && <MemoryInspector {...panelProps} campaignId={campaignId} onClose={closeAll} />}
-              {active === 'worldstudio' && (
-                <WorldStudio {...panelProps} scenarioId={context.scenarioId} campaignId={campaignId} onClose={closeAll} />
-              )}
-              {active === 'devtools' && (
-                <DevtoolsPanel
-                  {...panelProps}
-                  traces={context.traces}
-                  campaignId={campaignId}
-                  fetchDomainEvents={context.fetchDomainEvents}
-                  fetchRequests={context.fetchRequests}
-                  fetchRequestDetail={context.fetchRequestDetail}
-                  fetchAgents={context.fetchAgents}
-                  fetchAgentCalls={context.fetchAgentCalls}
-                  onClear={context.clearTraces}
-                  onClose={closeAll}
-                />
-              )}
-              {active === 'settings' && (
-        <div className="p-3">
-          <SettingsPanel
-            onClose={closeAll}
-            activeScenarioId={context?.activeScenarioId || context?.scenarioId}
-          />
-        </div>
-      )}
-              {active === 'narrative' && (
-                <NarrativeStudio {...panelProps} campaignId={campaignId} context={context} onClose={closeAll} />
-              )}
-              {active === 'preview' && <ActionPreviewPanel {...panelProps} campaignId={campaignId} onClose={closeAll} />}
+                )}
+                {active === 'journal' && (
+                  <JournalPanel {...panelProps} entries={context.journal} onRefresh={context.refreshJournal} onClose={closeAll} />
+                )}
+                {active === 'story' && (
+                  <StoryProgressPanel
+                    {...panelProps}
+                    story={context.campaignStory}
+                    engineBound={context.engineBound}
+                    onRefresh={context.refreshStory}
+                    onClose={closeAll}
+                  />
+                )}
+                {active === 'plotgen' && (
+                  <PlotGeneratorPanel {...panelProps} campaignId={campaignId} language={context.language} onClose={closeAll} />
+                )}
+                {active === 'timeskip' && (
+                  <TimeskipModal {...panelProps} campaignId={campaignId} onTimeskip={context.onTimeskip} onClose={closeAll} />
+                )}
+                {active === 'npc' && <NpcInspector {...panelProps} campaignId={campaignId} onClose={closeAll} />}
+                {active === 'memory' && <MemoryInspector {...panelProps} campaignId={campaignId} onClose={closeAll} />}
+                {active === 'worldstudio' && (
+                  <WorldStudio {...panelProps} scenarioId={context.scenarioId} campaignId={campaignId} onClose={closeAll} />
+                )}
+                {active === 'devtools' && (
+                  <DevtoolsPanel
+                    {...panelProps}
+                    traces={context.traces}
+                    campaignId={campaignId}
+                    fetchDomainEvents={context.fetchDomainEvents}
+                    fetchRequests={context.fetchRequests}
+                    fetchRequestDetail={context.fetchRequestDetail}
+                    fetchAgents={context.fetchAgents}
+                    fetchAgentCalls={context.fetchAgentCalls}
+                    onClear={context.clearTraces}
+                    onClose={closeAll}
+                  />
+                )}
+                {active === 'settings' && (
+                  <div className="p-3">
+                    <SettingsPanel
+                      onClose={closeAll}
+                      activeScenarioId={context?.activeScenarioId || context?.scenarioId}
+                    />
+                  </div>
+                )}
+                {active === 'narrative' && (
+                  <NarrativeStudio {...panelProps} campaignId={campaignId} context={context} onClose={closeAll} />
+                )}
+                {active === 'preview' && <ActionPreviewPanel {...panelProps} campaignId={campaignId} onClose={closeAll} />}
+              </Suspense>
             </div>
           </div>
         </>

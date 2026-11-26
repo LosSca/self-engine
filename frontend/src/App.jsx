@@ -515,7 +515,7 @@ const AppShell = ({ children }) => {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const activeScenarioId = useGameStore((s) => s.activeScenario?.id)
   return (
-    <div className="flex h-screen bg-[#f6f5f1] overflow-hidden">
+    <div className="flex h-screen [height:100dvh] bg-[#f6f5f1] overflow-hidden">
       <Sidebar
         variant="app"
         onSettings={setSettingsOpen}
@@ -535,8 +535,9 @@ const AppShell = ({ children }) => {
 export default function App() {
   useEffect(() => {
     const store = useGameStore.getState()
+    // 先读本机副本，再让后端副本按时间戳决定是否覆盖：本机刚改过、后端还没
+    // 记住时，旧的后端值不会把新设置回滚（见 store.restoreServerSettings）。
     store.restoreSettings()
-    // 后端保存的设置优先：localStorage 只在后端不可达时兜底。
     store.restoreServerSettings?.()
   }, [])
 

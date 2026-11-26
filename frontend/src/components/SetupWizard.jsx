@@ -9,7 +9,7 @@ import {
 import { interpolate } from '../lib/interpolate'
 
 const inputBase =
-  'w-full bg-[#fbfaf7] border border-[#dcd8d0] rounded-2xl px-5 py-4 text-[#1a1a1a] placeholder-[#9a958c] focus:outline-none focus:border-[#dcd8d0] transition-all text-base font-light'
+  'w-full bg-[#fbfaf7] border border-[#dcd8d0] rounded-2xl px-5 py-4 text-[#1a1a1a] placeholder-[#9a958c] focus:outline-none focus:border-[#8a857c] focus:ring-2 focus:ring-[#8a857c]/20 transition-all text-base font-light'
 
 export default function SetupWizard({ scenario, campaignId, questions, onComplete }) {
   const ordered = useMemo(() => questions.filter(Boolean), [questions])
@@ -538,7 +538,7 @@ export default function SetupWizard({ scenario, campaignId, questions, onComplet
                             value={customValue}
                             onChange={(e) => setCustomValue(e.target.value)}
                             placeholder="输入自定义回答……"
-                            className="mt-3 w-full bg-[#fbfaf7] border border-[#dcd8d0] rounded-xl px-4 py-3 text-[#1a1a1a] placeholder-[#9a958c] focus:outline-none focus:border-[#dcd8d0] text-sm font-light"
+                            className="mt-3 w-full bg-[#fbfaf7] border border-[#dcd8d0] rounded-xl px-4 py-3 text-[#1a1a1a] placeholder-[#9a958c] focus:outline-none focus:border-[#8a857c] focus:ring-2 focus:ring-[#8a857c]/20 text-sm font-light"
                           />
                         )}
                       </div>

@@ -2,12 +2,97 @@ import { create } from 'zustand'
 import { fetchPrefs } from './api'
 
 const OPENAI_MODEL = 'gpt-5.6-sol'
+const MESSAGES_KEY = 'lunar_messages'
+const SCENARIO_KEY = 'lunar_activeScenario'
+const CAMPAIGN_KEY = 'lunar_activeCampaignId'
+const SETTINGS_KEY = 'lunar_settings'
+const SETTINGS_STAMP_KEY = 'lunar_settingsUpdatedAt'
 
 const normalizeSettings = (settings) => (
   settings?.llmProvider === 'openai'
     ? { ...settings, llmModel: OPENAI_MODEL }
     : settings
 )
+
+// localStorage 只做「写穿」。每个 key 独立读取：损坏的一项（JSON 被截断、
+// 配额满、隐私模式禁用存储）只丢自己，不会让整段存档都恢复不了。
+const readJson = (key) => {
+  let raw = null
+  try {
+    raw = localStorage.getItem(key)
+  } catch {
+    return { ok: false, value: null }
+  }
+  if (raw == null || raw === '') return { ok: true, value: null }
+  try {
+    return { ok: true, value: JSON.parse(raw) }
+  } catch {
+    return { ok: false, value: null }
+  }
+}
+
+const readText = (key) => {
+  try {
+    return { ok: true, value: localStorage.getItem(key) }
+  } catch {
+    return { ok: false, value: null }
+  }
+}
+
+const writeJson = (key, value) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+    return true
+  } catch {
+    return false
+  }
+}
+
+const writeText = (key, value) => {
+  try {
+    localStorage.setItem(key, value)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const removeKey = (key) => {
+  try {
+    localStorage.removeItem(key)
+  } catch {
+    /* 存储不可用时内存态才是真相；清不掉旧副本也不影响本次会话。 */
+  }
+}
+
+// 流式叙事每来一个 delta 都写一次 localStorage 会让主线程随 token 抖动
+// （序列化整段历史 + 同步磁盘写）。追加只改内存，流结束（setStreaming(false)）
+// 时一次落盘。
+const writeMessages = (messages) => writeJson(MESSAGES_KEY, messages)
+
+// 服务端 prefs 的 updated_at 是 datetime.utcnow() 的裸时间，本地戳是带 Z 的
+// ISO 字符串；统一按 UTC 解析成毫秒再比较，不能直接比字符串。
+const toTime = (value) => {
+  if (!value) return 0
+  const text = String(value)
+  const withZone = /([zZ]|[+-]\d\d:?\d\d)$/.test(text) ? text : `${text}Z`
+  const stamp = Date.parse(withZone)
+  return Number.isFinite(stamp) ? stamp : 0
+}
+
+const restoredSettings = (raw) => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const s = normalizeSettings(raw)
+  const restored = {}
+  if (s.llmProvider) restored.llmProvider = s.llmProvider
+  if (s.llmModel) restored.llmModel = s.llmModel
+  if (s.temperature != null) restored.temperature = s.temperature
+  if (s.maxTokens != null) restored.maxTokens = s.maxTokens
+  if (s.combatEnabled != null) restored.combatEnabled = s.combatEnabled
+  if (s.nsfwMode != null) restored.nsfwMode = s.nsfwMode
+  if (s.refusalFallback != null) restored.refusalFallback = s.refusalFallback
+  return restored
+}
 
 export const useGameStore = create((set) => ({
   // Scenario state
@@ -46,20 +131,18 @@ export const useGameStore = create((set) => ({
   // Actions
   setScenarios: (scenarios) => set({ scenarios }),
   setActiveScenario: (scenario) => {
-    try { localStorage.setItem('lunar_activeScenario', JSON.stringify(scenario)) } catch {
-      /* localStorage can be full, disabled or blocked in a private window; the
-         in-memory store is the source of truth and keeps working. */
-    }
+    writeJson(SCENARIO_KEY, scenario)
     return set({ activeScenario: scenario })
   },
   setActiveCampaignId: (id) => {
-    try { localStorage.setItem('lunar_activeCampaignId', id) } catch {
-      /* localStorage can be full, disabled or blocked in a private window; the
-         in-memory store is the source of truth and keeps working. */
-    }
+    writeText(CAMPAIGN_KEY, id)
     return set({ activeCampaignId: id })
   },
-  setStreaming: (isStreaming) => set({ isStreaming }),
+  setStreaming: (isStreaming) => set((s) => {
+    // 叙述结束才把整段消息写盘；中途每个 delta 只更新内存。
+    if (!isStreaming) writeMessages(s.messages)
+    return { isStreaming }
+  }),
   setCombatMode: (combatMode) => set({ combatMode }),
   setLastUsage: (lastUsage) => set({ lastUsage }),
   pushTrace: (entries) =>
@@ -77,10 +160,16 @@ export const useGameStore = create((set) => ({
   appendMessage: (msg) =>
     set((s) => {
       const updated = [...s.messages, msg]
-      try { localStorage.setItem('lunar_messages', JSON.stringify(updated)) } catch {
-      /* localStorage can be full, disabled or blocked in a private window; the
-         in-memory store is the source of truth and keeps working. */
-    }
+      writeMessages(updated)
+      return { messages: updated }
+    }),
+
+  // 一次性追加多条（例如从后端拉回整段历史）：只写一次盘，而不是每条一次。
+  appendMessages: (list) =>
+    set((s) => {
+      if (!Array.isArray(list) || list.length === 0) return {}
+      const updated = [...s.messages, ...list]
+      writeMessages(updated)
       return { messages: updated }
     }),
 
@@ -93,11 +182,14 @@ export const useGameStore = create((set) => ({
       } else {
         messages.push({ role: 'assistant', content: chunk })
       }
-      try { localStorage.setItem('lunar_messages', JSON.stringify(messages)) } catch {
-      /* localStorage can be full, disabled or blocked in a private window; the
-         in-memory store is the source of truth and keeps working. */
-    }
+      // 流式中间态不落盘：结束（setStreaming(false)）时统一写。
       return { messages }
+    }),
+
+  persistMessages: () =>
+    set((s) => {
+      writeMessages(s.messages)
+      return {}
     }),
 
   setLastMessageImage: (image) =>
@@ -106,10 +198,7 @@ export const useGameStore = create((set) => ({
       for (let i = messages.length - 1; i >= 0; i--) {
         if (messages[i].role === 'assistant') {
           messages[i] = { ...messages[i], image }
-          try { localStorage.setItem('lunar_messages', JSON.stringify(messages)) } catch {
-      /* localStorage can be full, disabled or blocked in a private window; the
-         in-memory store is the source of truth and keeps working. */
-    }
+          writeMessages(messages)
           return { messages }
         }
       }
@@ -125,10 +214,7 @@ export const useGameStore = create((set) => ({
           break
         }
       }
-      try { localStorage.setItem('lunar_messages', JSON.stringify(messages)) } catch {
-      /* localStorage can be full, disabled or blocked in a private window; the
-         in-memory store is the source of truth and keeps working. */
-    }
+      writeMessages(messages)
       return { messages }
     }),
 
@@ -143,18 +229,12 @@ export const useGameStore = create((set) => ({
       if (messages.length > 0 && messages[messages.length - 1].role === 'user') {
         messages.pop()
       }
-      try { localStorage.setItem('lunar_messages', JSON.stringify(messages)) } catch {
-      /* localStorage can be full, disabled or blocked in a private window; the
-         in-memory store is the source of truth and keeps working. */
-    }
+      writeMessages(messages)
       return { messages }
     }),
 
   clearMessages: () => {
-    try { localStorage.removeItem('lunar_messages') } catch {
-      /* localStorage can be full, disabled or blocked in a private window; the
-         in-memory store is the source of truth and keeps working. */
-    }
+    removeKey(MESSAGES_KEY)
     return set({ messages: [] })
   },
 
@@ -173,91 +253,75 @@ export const useGameStore = create((set) => ({
       ),
     })),
 
-  updateSettings: (settings) => {
+  // options.stamp=false 用于「引擎回报的情境默认值」：它要进本机设置，但不算
+  // 用户刚改过，否则这个时间戳会挡住服务端那批更新的设置。
+  updateSettings: (settings, options = {}) => {
     const normalized = normalizeSettings(settings)
-    try {
-      const current = JSON.parse(localStorage.getItem('lunar_settings') || '{}')
-      const merged = normalizeSettings({ ...current, ...normalized })
-      localStorage.setItem('lunar_settings', JSON.stringify(merged))
-    } catch {
-      /* localStorage can be full, disabled or blocked in a private window; the
-         in-memory store is the source of truth and keeps working. */
-    }
+    const current = readJson(SETTINGS_KEY)
+    const merged = normalizeSettings({
+      ...(current.ok && current.value ? current.value : {}),
+      ...normalized,
+    })
+    writeJson(SETTINGS_KEY, merged)
+    // 本机改动的时刻：与后端 updated_at 比较，决定下次加载谁覆盖谁。
+    if (options?.stamp !== false) writeText(SETTINGS_STAMP_KEY, new Date().toISOString())
     return set(normalized)
   },
 
   // Session persistence
   restoreSession: () => {
-    try {
-      const scenarioJson = localStorage.getItem('lunar_activeScenario')
-      const campaignId = localStorage.getItem('lunar_activeCampaignId')
-      const messagesJson = localStorage.getItem('lunar_messages')
-      const settingsJson = localStorage.getItem('lunar_settings')
-      const restored = {}
-      if (scenarioJson) restored.activeScenario = JSON.parse(scenarioJson)
-      if (campaignId) restored.activeCampaignId = campaignId
-      if (messagesJson) restored.messages = JSON.parse(messagesJson)
-      if (settingsJson) {
-        const s = normalizeSettings(JSON.parse(settingsJson))
-        localStorage.setItem('lunar_settings', JSON.stringify(s))
-        if (s.llmProvider) restored.llmProvider = s.llmProvider
-        if (s.llmModel) restored.llmModel = s.llmModel
-        if (s.temperature != null) restored.temperature = s.temperature
-        if (s.maxTokens != null) restored.maxTokens = s.maxTokens
-        if (s.combatEnabled != null) restored.combatEnabled = s.combatEnabled
-        if (s.nsfwMode != null) restored.nsfwMode = s.nsfwMode
-        if (s.refusalFallback != null) restored.refusalFallback = s.refusalFallback
-      }
-      if (Object.keys(restored).length > 0) set(restored)
-      return Object.keys(restored).length > 0
-    } catch {
-      return false
-    }
+    const restored = {}
+
+    // 每个 key 单独容错：一个损坏（比如写到一半断电）不连累其余存档。
+    const scenario = readJson(SCENARIO_KEY)
+    if (scenario.ok && scenario.value) restored.activeScenario = scenario.value
+
+    const campaign = readText(CAMPAIGN_KEY)
+    if (campaign.ok && campaign.value) restored.activeCampaignId = campaign.value
+
+    const messages = readJson(MESSAGES_KEY)
+    if (messages.ok && Array.isArray(messages.value)) restored.messages = messages.value
+
+    const settings = readJson(SETTINGS_KEY)
+    if (settings.ok && settings.value) Object.assign(restored, restoredSettings(settings.value))
+
+    if (Object.keys(restored).length > 0) set(restored)
+    return Object.keys(restored).length > 0
   },
 
   clearSession: () => {
-    try {
-      localStorage.removeItem('lunar_activeScenario')
-      localStorage.removeItem('lunar_activeCampaignId')
-      localStorage.removeItem('lunar_messages')
-    } catch {
-      /* localStorage can be full, disabled or blocked in a private window; the
-         in-memory store is the source of truth and keeps working. */
-    }
+    removeKey(SCENARIO_KEY)
+    removeKey(CAMPAIGN_KEY)
+    removeKey(MESSAGES_KEY)
     set({ activeScenario: null, activeCampaignId: null, messages: [], journal: [], inventory: [], traces: [], lastUsage: null })
   },
 
   // Restore settings on app load (called independently of restoreSession)
   restoreSettings: () => {
-    try {
-      const settingsJson = localStorage.getItem('lunar_settings')
-      if (settingsJson) {
-        const s = normalizeSettings(JSON.parse(settingsJson))
-        localStorage.setItem('lunar_settings', JSON.stringify(s))
-        const restored = {}
-        if (s.llmProvider) restored.llmProvider = s.llmProvider
-        if (s.llmModel) restored.llmModel = s.llmModel
-        if (s.temperature != null) restored.temperature = s.temperature
-        if (s.maxTokens != null) restored.maxTokens = s.maxTokens
-        if (s.combatEnabled != null) restored.combatEnabled = s.combatEnabled
-        if (s.nsfwMode != null) restored.nsfwMode = s.nsfwMode
-        if (s.refusalFallback != null) restored.refusalFallback = s.refusalFallback
-        if (Object.keys(restored).length > 0) set(restored)
-      }
-    } catch {
-      /* localStorage can be full, disabled or blocked in a private window; the
-         in-memory store is the source of truth and keeps working. */
-    }
+    const settings = readJson(SETTINGS_KEY)
+    if (!settings.ok || !settings.value) return false
+    const restored = restoredSettings(settings.value)
+    if (Object.keys(restored).length === 0) return false
+    writeJson(SETTINGS_KEY, normalizeSettings(settings.value))
+    set(restored)
+    return true
   },
 
   /**
-   * 后端保存的设置优先于 localStorage：换浏览器/换设备后依然生效。
-   * 只在用户从未在本机改过设置时合并，避免旧后端覆盖刚做的本地改动。
+   * 后端保存的设置只在「它比本机更新」时覆盖本地：换浏览器/换设备后依然生效，
+   * 但本机刚改过、还没被旧后端记住的设置不会被回滚。
+   * 比较依据是本地保存时刻与后端 user_prefs 的最大 updated_at。
    */
   restoreServerSettings: async () => {
     try {
       const data = await fetchPrefs()
       const prefs = data?.prefs || {}
+      const localStamp = readText(SETTINGS_STAMP_KEY)
+      const serverStamp = data?.updated_at || ''
+      if (localStamp.ok && localStamp.value) {
+        // 没有后端时间戳（旧后端）时也按本地优先，避免旧值覆盖新改动。
+        if (!serverStamp || toTime(serverStamp) <= toTime(localStamp.value)) return false
+      }
       const restored = {}
       if (prefs.provider) restored.llmProvider = prefs.provider
       if (prefs.model) restored.llmModel = prefs.model
@@ -271,14 +335,15 @@ export const useGameStore = create((set) => ({
       }
       if (Object.keys(restored).length === 0) return false
       set(restored)
-      // 同步回 localStorage，离线时仍有值可读。
-      try {
-        const current = JSON.parse(localStorage.getItem('lunar_settings') || '{}')
-        localStorage.setItem('lunar_settings', JSON.stringify({ ...current, ...restored }))
-      } catch {
-      /* localStorage can be full, disabled or blocked in a private window; the
-         in-memory store is the source of truth and keeps working. */
-    }
+      // 同步回 localStorage，离线时仍有值可读；时间戳记成后端那份，
+      // 下次加载不会把同一批值再套一遍。
+      const current = readJson(SETTINGS_KEY)
+      const merged = normalizeSettings({
+        ...(current.ok && current.value ? current.value : {}),
+        ...restored,
+      })
+      writeJson(SETTINGS_KEY, merged)
+      writeText(SETTINGS_STAMP_KEY, serverStamp || new Date().toISOString())
       return true
     } catch {
       return false

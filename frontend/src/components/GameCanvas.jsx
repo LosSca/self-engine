@@ -26,24 +26,15 @@ fetchCampaignStory,
 } from '../api'
 import ActionInput from './ActionInput'
 import Sidebar from './Sidebar'
-import ToolDock from './ToolDock'
 import SuggestionList from './SuggestionList'
-import JournalPanel from './JournalPanel'
-import StoryProgressPanel from './StoryProgressPanel'
-import ActionPreviewPanel from './ActionPreviewPanel'
 import CombatOverlay from './CombatOverlay'
-import SettingsPanel from './SettingsPanel'
-import PlotGeneratorPanel from './PlotGeneratorPanel'
-import TimeskipModal from './TimeskipModal'
-import NpcInspector from './NpcInspector'
-import MemoryInspector from './MemoryInspector'
 import MiniMap from './MiniMap'
 // 地图看一眼才用到，ForceGraph2D 连同 d3 有 300KB+，不能让它压在游玩首屏上。
 const WorldMapModal = lazy(() => import('./WorldMapModal'))
-import InventoryPanel from './InventoryPanel'
-import DevtoolsPanel from './DevtoolsPanel'
-import CharacterProfilePanel from './CharacterProfilePanel'
-import WorldStudio from './WorldStudio'
+// 工具面板连同 13 个编辑器（WorldStudio 三千多行）只在真的点开时才下载。
+// 以前这里静态 import 了整组面板（且大半根本没用上），进游戏的 chunk 被拖到
+// 首屏就要解析全部编辑器代码。
+const ToolDock = lazy(() => import('./ToolDock'))
 
 /** Render text with @mentions highlighted in indigo */
 function MentionText({ children }) {
@@ -193,6 +184,7 @@ export default function GameCanvas() {
     isStreaming,
     combatMode,
     appendMessage,
+    appendMessages,
     appendToLastMessage,
     setLastMessageImage,
     setStreaming,
@@ -207,6 +199,7 @@ export default function GameCanvas() {
     addInventoryItem,
     updateInventoryItem: updateInventoryStore,
     restoreSession,
+    persistMessages,
     maxTokens,
     llmProvider,
     llmModel,
@@ -246,6 +239,21 @@ export default function GameCanvas() {
     if (!activeCampaignId) restoreSession()
   }, [])
 
+  // 叙述流只在内存里追加，正常结束由 setStreaming(false) 落盘；但切标签、刷新、
+  // 关窗口都不会等到那一刻。页面转入后台时补一次写，别把这一回合弄丢。
+  useEffect(() => {
+    const flush = () => persistMessages()
+    const onVisibility = () => { if (document.visibilityState === 'hidden') flush() }
+    window.addEventListener('pagehide', flush)
+    window.addEventListener('beforeunload', flush)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.removeEventListener('pagehide', flush)
+      window.removeEventListener('beforeunload', flush)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [persistMessages])
+
   // Pull the per-campaign resolved scenario surface (interpolated opening,
   // tone, lore) so we never render raw {var} tokens in-game. Falls back to
   // the raw activeScenario when the request fails.
@@ -260,7 +268,9 @@ export default function GameCanvas() {
         if (cancelled) return
         setScenarioView(view)
         if (view && typeof view.combat_enabled === 'boolean') {
-          updateSettings({ combatEnabled: view.combat_enabled })
+          // 情景自带的默认战斗开关，不是用户改动：进本机设置但不刷新时间戳，
+          // 免得它把服务端更新的设置挡在门外。
+          updateSettings({ combatEnabled: view.combat_enabled }, { stamp: false })
         }
       })
       .catch(() => {})
@@ -280,7 +290,8 @@ export default function GameCanvas() {
         .then(({ messages: history }) => {
           if (cancelled) return
           if (history && history.length > 0) {
-            history.forEach((msg) => appendMessage(msg))
+            // 一次性追加并只写一次 localStorage；逐条 append 会把整段历史写 N 遍。
+            appendMessages(history)
           }
         })
         .catch(() => {})
@@ -721,7 +732,7 @@ export default function GameCanvas() {
   }
 
   return (
-    <div className="flex h-screen bg-[#f6f5f1] bg-cover bg-center bg-fixed overflow-hidden">
+    <div className="flex h-screen [height:100dvh] bg-[#f6f5f1] bg-cover bg-center bg-fixed overflow-hidden">
       <Sidebar variant="play" activeTool={activeTool} onTool={openTool} traces={traces.length} />
       <div className="flex-1 min-w-0 flex flex-col h-full bg-[#fbfaf8]/90 backdrop-blur-md">
 
@@ -1001,6 +1012,7 @@ export default function GameCanvas() {
         </div>
       </div>
 
+      <Suspense fallback={null}>
       <ToolDock
         tool={activeTool}
         onClose={() => setActiveTool(null)}
@@ -1028,6 +1040,7 @@ export default function GameCanvas() {
           clearTraces: async () => { await deleteTraces(activeCampaignId); clearTraces() },
         }}
       />
+      </Suspense>
     </div>
   )
 }

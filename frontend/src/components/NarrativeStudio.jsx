@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { X, RefreshCw, Trash2, Plus, Save } from 'lucide-react'
 import {
   fetchPrefs, savePrefs, fetchCampaignEngineState,
@@ -114,6 +114,11 @@ export default function NarrativeStudio({ open = true, onClose, campaignId, cont
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
+  // 后端 prefs 没读回来之前不允许保存：默认值一旦写回，会把用户已有的
+  // 叙事/选项参数整片覆盖掉。
+  const [prefsReady, setPrefsReady] = useState(false)
+  const prefsSeq = useRef(0)
+  const rowsSeq = useRef(0)
 
   // 学习表
   const worldId = context?.engineState?.world_id || ''
@@ -148,22 +153,28 @@ export default function NarrativeStudio({ open = true, onClose, campaignId, cont
     return () => { alive = false }
   }, [worldId, campaignId])
 
-  useEffect(() => {
-    let alive = true
-    fetchPrefs()
-      .then((data) => {
-        if (!alive) return
-        const prefs = data?.prefs || {}
-        const next = { ...DEFAULTS }
-        Object.keys(prefs).forEach((key) => { next[key] = prefs[key] })
-        setDraft(next)
-      })
-      .catch((err) => {
-        if (!alive) return
-        setError(String(err?.message || err))
-      })
-    return () => { alive = false }
+  const loadPrefs = useCallback(async () => {
+    const seq = ++prefsSeq.current
+    setPrefsReady(false)
+    try {
+      const data = await fetchPrefs()
+      // 只认最后一次请求：面板重开或重试时，旧响应不能覆盖新草稿。
+      if (seq !== prefsSeq.current) return
+      const prefs = data?.prefs || {}
+      const next = { ...DEFAULTS }
+      Object.keys(prefs).forEach((key) => { next[key] = prefs[key] })
+      setDraft(next)
+      setPrefsReady(true)
+      setError('')
+    } catch (err) {
+      if (seq !== prefsSeq.current) return
+      setError(`读取设置失败：${String(err?.message || err)}`)
+    }
   }, [])
+
+  useEffect(() => {
+    if (open) loadPrefs()
+  }, [open, loadPrefs])
 
   const flash = (text) => {
     setNotice(text)
@@ -172,6 +183,10 @@ export default function NarrativeStudio({ open = true, onClose, campaignId, cont
   }
 
   const save = async (payload) => {
+    if (!prefsReady) {
+      setError('设置还没读取完成，先别保存：此时写回会用默认值覆盖后端已有参数。')
+      return
+    }
     setBusy(true)
     setError('')
     try {
@@ -213,21 +228,28 @@ export default function NarrativeStudio({ open = true, onClose, campaignId, cont
   })
 
   const loadRows = useCallback(async (target) => {
+    const seq = ++rowsSeq.current
     setRowsBusy(true)
     setRowsError('')
     try {
       const list = await fetchIntentLearnings(target || '')
+      // 每敲一个字都会发一次请求；只让最后一次的响应落到界面上。
+      if (seq !== rowsSeq.current) return
       setRows(list)
     } catch (err) {
+      if (seq !== rowsSeq.current) return
       setRowsError(String(err?.message || err))
       setRows([])
     } finally {
-      setRowsBusy(false)
+      if (seq === rowsSeq.current) setRowsBusy(false)
     }
   }, [])
 
   useEffect(() => {
-    if (tab === 'learned' && open) loadRows(scope.trim())
+    if (tab !== 'learned' || !open) return undefined
+    // 作用域输入防抖：以前每个字符一次请求，打字时列表来回闪。
+    const timer = setTimeout(() => loadRows(scope.trim()), 350)
+    return () => clearTimeout(timer)
   }, [tab, open, scope, loadRows])
 
   const addRow = async () => {
@@ -350,6 +372,14 @@ export default function NarrativeStudio({ open = true, onClose, campaignId, cont
 
       {notice ? <div className="text-[11px] text-emerald-700">{notice}</div> : null}
       {error ? <div className="text-[11px] text-red-600">{error}</div> : null}
+      {!prefsReady && (
+        <div className="flex items-center gap-2 text-[11px] text-[#8a857c]">
+          <span>{error ? '设置未读取，保存已禁用。' : '读取设置中……'}</span>
+          {error ? (
+            <button type="button" className={C.ghost} onClick={loadPrefs}>重试读取</button>
+          ) : null}
+        </div>
+      )}
 
       {tab === 'narrator' && (
         <div className="flex flex-col gap-3">
@@ -434,8 +464,8 @@ export default function NarrativeStudio({ open = true, onClose, campaignId, cont
             </div>
           </div>
 
-          <button type="button" className={C.primary} disabled={busy} onClick={saveNarrator}>
-            {busy ? '保存中…' : '保存叙事设置'}
+          <button type="button" className={C.primary} disabled={busy || !prefsReady} onClick={saveNarrator}>
+            {busy ? '保存中…' : prefsReady ? '保存叙事设置' : '读取设置中…'}
           </button>
         </div>
       )}
@@ -488,8 +518,8 @@ export default function NarrativeStudio({ open = true, onClose, campaignId, cont
             </div>
           </div>
 
-          <button type="button" className={C.primary} disabled={busy} onClick={saveOptions}>
-            {busy ? '保存中…' : '保存选项设置'}
+          <button type="button" className={C.primary} disabled={busy || !prefsReady} onClick={saveOptions}>
+            {busy ? '保存中…' : prefsReady ? '保存选项设置' : '读取设置中…'}
           </button>
         </div>
       )}

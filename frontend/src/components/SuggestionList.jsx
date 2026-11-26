@@ -27,6 +27,7 @@ export default function SuggestionList({ suggestions, disabled, onSend, onEdit }
             disabled={disabled}
             onClick={() => onEdit?.(toInput(s), toTarget(s))}
             title="发送前编辑"
+            aria-label={`编辑这条建议：${toInput(s)}`}
             className="p-2.5 text-white/25 hover:text-white/70 disabled:opacity-30 transition-colors"
           >
             <Pencil size={14} />
@@ -50,6 +51,7 @@ export default function SuggestionList({ suggestions, disabled, onSend, onEdit }
             disabled={disabled}
             onClick={() => onSend?.(toInput(s), toTarget(s))}
             title="发送"
+            aria-label={`发送这条建议：${toInput(s)}`}
             className="p-2.5 text-white/25 group-hover:text-white/70 disabled:opacity-30 transition-colors"
           >
             <ArrowUp size={14} />

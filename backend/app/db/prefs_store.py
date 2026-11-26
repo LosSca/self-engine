@@ -193,6 +193,16 @@ class PrefsStore:
                 continue
         return out
 
+    def latest_updated_at(self) -> str:
+        """Newest write across all preference rows, as a naive UTC ISO string.
+
+        The frontend compares this with the moment it last saved locally, so a
+        stale backend copy cannot roll back a fresh local change. Empty string
+        when nothing has been stored yet.
+        """
+        row = self._conn.execute("SELECT MAX(updated_at) FROM user_prefs").fetchone()
+        return str(row[0]) if row and row[0] else ""
+
     def get(self, key: str, default: Any = None) -> Any:
         row = self._conn.execute(
             "SELECT value FROM user_prefs WHERE key=?", (key,)

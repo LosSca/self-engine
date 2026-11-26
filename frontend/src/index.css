@@ -1,5 +1,5 @@
-@import url('https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,500;0,600;1,400&display=swap');
-
+/* 字体只用系统栈：桌面壳的 CSP 是 style-src 'self'，远程 @import 要么被拦、
+   要么让首屏多等一个外网往返；正文衬线交给 tailwind.config.js 的 serif 栈。 */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;

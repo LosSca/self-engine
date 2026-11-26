@@ -40,7 +40,7 @@
   情景与作者工具 `/api/scenarios` 13 条，记忆 `/api/memory` 7 条，角色库 `/api/characters` 6 条，
   供应商 `/api/providers` 3 条，意图学习表 `/api/intent` 2 条，健康检查 2 条，
   全局设置 `/api/settings`、偏好 `/api/prefs`、战役角色 `/api/campaigns` 各 1 条
-- 代码：后端 115 个 Python 模块、163 个测试文件；前端 30 个组件，全部按路由懒加载
+- 代码：后端 115 个 Python 模块、163 个测试文件；前端 30 个组件，页面与游戏内 13 个工具面板都按需懒加载
 - 模型：**不配置任何密钥也能完整游玩**——确定性叙事器按世界语言产出文本
 
 ### 一句话能做的事
@@ -992,8 +992,9 @@ cd frontend && npx eslint src && npm run build
 > `TEMP` / `TMP` 必须设置：pytest 默认临时目录在部分 Windows 环境下不可写；
 > `-p no:cacheprovider` 同理，避免 `.pytest_cache` 写入失败。
 
-- 最近一次全量：**2152 passed / 8 skipped**（跳过项为未启动 Neo4j 的图谱测试），本机跑完约 **57 秒**。
-  前端模块 **2985** 个，构建约 2.5 秒；eslint **0 error**（13 条既有的 `react-hooks/exhaustive-deps` 警告）。
+- 最近一次全量：**2153 passed / 8 skipped**（跳过项为未启动 Neo4j 的图谱测试），本机跑完约 **60 秒**（实测 56–68 秒，随并行任务浮动）。
+  前端模块 **2985** 个，构建约 2.6 秒；eslint **0 error**（13 条既有的 `react-hooks/exhaustive-deps` 警告）。
+  游戏内面板全部懒加载，`GameCanvas` 首包由 114.75 kB 降到 38.79 kB（gzip 31.75 → 13.89）。
   `.github/workflows/` 里两条 CI（backend pytest / frontend lint+build）会守住这两个数字。
 - 验收走查集中在 `backend/tests/api/test_acceptance_story.py`（5 个用例），覆盖 14 条验收：
   建世界/钥匙/拾取/无钥匙被拒/有钥匙通过/门状态与事件/任务进度/叙事/存档重载/幂等/

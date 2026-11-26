@@ -4,6 +4,8 @@
 并确认 API 令牌永远不会被后端回传。
 """
 
+from datetime import datetime
+
 from fastapi.testclient import TestClient
 
 
@@ -86,3 +88,20 @@ def test_settings_reject_a_non_finite_temperature(client):
         headers={"Content-Type": "application/json"},
     )
     assert r.status_code == 422
+
+
+def test_get_prefs_reports_the_newest_write_time(client):
+    # 前端用这个时间戳判断「后端这份是否比本机新」，没有它旧快照会覆盖刚改的设置。
+    fresh = client.get("/api/prefs").json()
+    assert fresh["prefs"] == {}
+    assert fresh["updated_at"] == ""
+
+    client.post("/api/prefs", json={"theme": "dark"})
+    first = client.get("/api/prefs").json()["updated_at"]
+    assert first
+    assert datetime.fromisoformat(first)
+
+    client.post("/api/prefs", json={"suggestions_count": 4})
+    second = client.get("/api/prefs").json()["updated_at"]
+    # ISO 8601 的 naive 时间戳按字典序即时间序（同一时区、无时区后缀）。
+    assert second >= first
