@@ -1348,6 +1348,16 @@ class ActionService:
         replay = self._load_result(existing)
         replay.status = "duplicate"
         replay.message = "duplicate request ignored; no side effects were applied"
+        # The stored row predates narration: prose is written after the commit
+        # and lives in the event stream, so a client that retried after losing
+        # the response would otherwise get an empty scene.
+        try:
+            prose = self.store.narrator_prose(request.request_id)
+        except Exception:  # noqa: BLE001 - an old database may lack the table
+            logger.debug("prose lookup for replayed request failed", exc_info=True)
+            prose = ""
+        if prose and getattr(replay.narrative, "status", "") != "ok":
+            replay.narrative = NarrativeResult(status="ok", text=prose)
         replay.state_version = version
         if current is not None:
             replay.state = current

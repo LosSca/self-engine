@@ -85,8 +85,7 @@ def add_learning(body: LearningIn) -> Dict[str, Any]:
 def update_learning(row_id: int, body: LearningPatch) -> Dict[str, Any]:
     store = _store()
     try:
-        rows = {row["id"]: row for row in store.list(None, limit=1000)}
-        current = rows.get(int(row_id))
+        current = store.get(int(row_id))
         if current is None:
             raise HTTPException(status_code=404, detail=f"no learning {row_id}")
         # remember() is an upsert on (scope, lang, phrase), so "edit" is a

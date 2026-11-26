@@ -115,6 +115,12 @@ async def test_duplicate_request_applies_side_effects_once(store):
     assert stored.version == 1
     assert stored.inventory == {"iron_key": 1}
     assert second.events_fired == first.events_fired
+    # The replay answers with the scene the first request produced. The stored
+    # result predates narration, so the prose is read back from its domain
+    # event; an empty one would leave a retrying client with a blank screen.
+    assert second.narrative.status == "ok"
+    assert second.narrative.text == first.narrative.text
+    assert "Iron Key" in second.narrative.text
     assert [event["event_type"] for event in store.list_events("camp-1")] == [
         "action.applied",
         "event.fired",

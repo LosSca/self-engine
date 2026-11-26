@@ -91,3 +91,22 @@ def test_kept_snapshots_still_restore(tmp_path, monkeypatch):
         assert latest is not None and latest.version == 11
     finally:
         store.close()
+
+def test_periodic_anchors_survive_between_recent_and_bound_state(tmp_path, monkeypatch):
+    """Every SNAPSHOT_KEEP_EVERY-th old version must remain restorable.
+
+    The review claimed this was dead code (as if the boundary used max(keep));
+    the boundary is min(keep), so anchors really are kept. Pin the behaviour so
+    a future refactor cannot quietly lose the middle of a long campaign.
+    """
+    _patch(monkeypatch, 2, 1, 4)
+    store = GameStateStore(str(tmp_path / "s.db"))
+    try:
+        _bind(store)
+        _commit_versions(store, 1, 21)
+        versions = {row["version"] for row in store.list_snapshots("camp-1", limit=200)}
+        assert {4, 8, 12, 16}.issubset(versions), "periodic anchors were pruned"
+        assert not ({5, 6, 7} & versions), "non-anchor history should be pruned"
+        assert {0, 19, 20}.issubset(versions)
+    finally:
+        store.close()

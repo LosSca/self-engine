@@ -36,11 +36,11 @@
 - 当前版本：**0.5.0**（`backend/app/main.py`、`frontend/package.json`、`desktop/src-tauri/tauri.conf.json` 一致）
 - 运行时：Python 3.10+ / FastAPI 后端，React 19 + Vite 7 + Tailwind 3 前端，SQLite 存储
 - 语言：界面与内容中文优先；**叙事语言跟随世界文档的 `language` 字段**，未声明时为英文
-- 规模：**133 条 API 路径**（172 个操作）。其中 `/api/v1` 规则链路 73 条，旧聊天链路 `/api/game` 24 条，
+- 规模：**134 条 API 路径**（173 个操作）。其中 `/api/v1` 规则链路 74 条，旧聊天链路 `/api/game` 24 条，
   情景与作者工具 `/api/scenarios` 13 条，记忆 `/api/memory` 7 条，角色库 `/api/characters` 6 条，
   供应商 `/api/providers` 3 条，意图学习表 `/api/intent` 2 条，健康检查 2 条，
   全局设置 `/api/settings`、偏好 `/api/prefs`、战役角色 `/api/campaigns` 各 1 条
-- 代码：后端 115 个 Python 模块、161 个测试文件；前端 30 个组件，全部按路由懒加载
+- 代码：后端 115 个 Python 模块、163 个测试文件；前端 30 个组件，全部按路由懒加载
 - 模型：**不配置任何密钥也能完整游玩**——确定性叙事器按世界语言产出文本
 
 ### 一句话能做的事
@@ -831,13 +831,13 @@ self-engine/
 
 ## API 概览
 
-全部接口挂在 `/api` 下，共 **133 条路径 / 172 个操作**；设置 `API_TOKEN` 后除健康检查外都要求
+全部接口挂在 `/api` 下，共 **134 条路径 / 173 个操作**；设置 `API_TOKEN` 后除健康检查外都要求
 `Authorization: Bearer <token>` 或 `X-API-Token`。完整清单与请求/响应结构见 <http://127.0.0.1:8000/docs>，
 `/api/v1` 的每条路由都有类型化响应模型，并由 `backend/tests/api/test_routes_contracts.py` 守住。
 
 | 前缀 | 路径数 | 用途 |
 |------|--------|------|
-| `/api/v1` | 73 | 规则链路、知识、预设、AI 生成、作品库、世界编辑 |
+| `/api/v1` | 74 | 规则链路、知识、预设、AI 生成、作品库、世界编辑 |
 | `/api/game` | 24 | 旧聊天链路（流式 SSE） |
 | `/api/scenarios` | 13 | 情景、战役、故事卡、作者草稿、联网取材 |
 | `/api/memory` | 7 | 结构化事实、混合检索、NPC 视角 |
@@ -847,7 +847,7 @@ self-engine/
 | `/api/health` | 2 | 存活探针与 Neo4j 连通性 |
 | `/api/settings`、`/api/prefs`、`/api/campaigns` | 各 1 | 全局设置、跨设备偏好、战役角色 |
 
-> 上表由 `app.openapi()` 实测得出（`133` 条路径 / `172` 个操作）；
+> 上表由 `app.openapi()` 实测得出（`134` 条路径 / `173` 个操作）；
 > `/api/v1` 是 `routes_engine`、`routes_knowledge`、`routes_works` 三个模块叠加的前缀，
 > 所以按模块数并不等于按前缀数。
 
@@ -992,13 +992,13 @@ cd frontend && npx eslint src && npm run build
 > `TEMP` / `TMP` 必须设置：pytest 默认临时目录在部分 Windows 环境下不可写；
 > `-p no:cacheprovider` 同理，避免 `.pytest_cache` 写入失败。
 
-- 最近一次全量：**2135 passed / 8 skipped**（跳过项为未启动 Neo4j 的图谱测试），本机跑完约 **57 秒**。
+- 最近一次全量：**2152 passed / 8 skipped**（跳过项为未启动 Neo4j 的图谱测试），本机跑完约 **57 秒**。
   前端模块 **2985** 个，构建约 2.5 秒；eslint **0 error**（13 条既有的 `react-hooks/exhaustive-deps` 警告）。
   `.github/workflows/` 里两条 CI（backend pytest / frontend lint+build）会守住这两个数字。
 - 验收走查集中在 `backend/tests/api/test_acceptance_story.py`（5 个用例），覆盖 14 条验收：
   建世界/钥匙/拾取/无钥匙被拒/有钥匙通过/门状态与事件/任务进度/叙事/存档重载/幂等/
   叙事失败不回滚/非法事件配置/模拟只读/中文世界读中文。
-- 测试按 `backend/tests/{api,db,engines,models,services,scripts}` 分层（161 个测试文件），
+- 测试按 `backend/tests/{api,db,engines,models,services,scripts}` 分层（163 个测试文件），
   包括效果注册表对齐、事件分支、NPC 知识可见性、并发 CAS、幂等重放、内容策略与本地回退、
   角色路由与降级、NPC 档案的知识隔离、演化提案的「未写入不叫已采纳」、游戏时钟暂停即冻结等。
 - 架构场景跑成测试：`backend/tests/services/test_architecture_acceptance.py`（10 个用例）——

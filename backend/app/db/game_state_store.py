@@ -1149,6 +1149,30 @@ class GameStateStore:
                     ),
                 )
 
+    def narrator_prose(self, request_id: str) -> str:
+        """The prose this request's narration left in the event stream.
+
+        A request row stores the result as it was before narration ran, because
+        the prose may only be written once the turn is durable. A duplicate
+        request replays that row, so without this lookup it would answer with an
+        empty scene; the narrator.response event is where the text actually
+        lives.
+        """
+        row = self._conn.execute(
+            "SELECT payload_json FROM domain_events"
+            " WHERE request_id = ? AND event_type = 'narrator.response'"
+            " ORDER BY rowid DESC LIMIT 1",
+            (str(request_id),),
+        ).fetchone()
+        if row is None:
+            return ""
+        try:
+            payload = json.loads(row[0] or "{}")
+        except (TypeError, ValueError):
+            return ""
+        text = payload.get("text") if isinstance(payload, dict) else ""
+        return text if isinstance(text, str) else ""
+
     def narrative_history(
         self, campaign_id: str, limit: Optional[int] = None
     ) -> List[Dict[str, Any]]:

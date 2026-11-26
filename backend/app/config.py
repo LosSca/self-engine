@@ -1,4 +1,6 @@
 # backend/app/config.py
+import os
+
 from pydantic_settings import BaseSettings
 
 
@@ -46,3 +48,29 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+def _runtime_env(name: str, fallback: str) -> str:
+    """The environment value when it is set, the settings value otherwise.
+
+    Settings are read once at import; the settings panel and hot-reloaded test
+    servers write LOCAL_LLM_* into the environment afterwards. Reading the
+    settings object first made those runtime changes invisible - the non-empty
+    default always won - so callers resolve through this helper instead.
+    """
+    value = os.environ.get(name)
+    if value is not None and str(value).strip():
+        return str(value).strip()
+    return str(fallback or "").strip()
+
+
+def local_llm_base_url() -> str:
+    return _runtime_env("LOCAL_LLM_BASE_URL", settings.local_llm_base_url)
+
+
+def local_llm_api_key() -> str:
+    return _runtime_env("LOCAL_LLM_API_KEY", settings.local_llm_api_key)
+
+
+def local_llm_model() -> str:
+    return _runtime_env("LOCAL_LLM_MODEL", settings.local_llm_model)

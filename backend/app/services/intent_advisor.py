@@ -23,7 +23,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence
 
-from app.engines.action_registry import action_names
+from app.engines.action_registry import action_names, get_action
 
 logger = logging.getLogger(__name__)
 
@@ -85,13 +85,31 @@ class Suggestion:
     confidence: float = 0.0
 
 
+_TARGET_HINTS = {
+    "required": "a target is needed",
+    "optional": "target optional",
+    "none": "no target is needed",
+}
+
+
+def _target_hint(name: str) -> str:
+    """What the rules will demand of this action, read from the catalogue itself.
+
+    Hard-coding four verbs here drifted from ActionSpec: equip, buy, sell,
+    give_item and the rest need a target too, and the advisor was told they did
+    not - so it proposed them with an empty fragment and the parser dropped
+    them.
+    """
+    spec = get_action(name)
+    return _TARGET_HINTS.get(spec.target if spec else "optional", "target optional")
+
+
 def _catalogue(extra: Sequence[Dict[str, Any]] = ()) -> str:
     lines: List[str] = []
     for name in action_names():
-        target = "a target is needed" if name in ("move", "take", "open", "use") else "target optional"
         if name == "custom":
             continue
-        lines.append(f"- {name} - {target}")
+        lines.append(f"- {name} - {_target_hint(name)}")
     for spec in extra:
         lines.append(
             f"- {spec.get('name')} - {spec.get('description') or 'site-specific action'}"

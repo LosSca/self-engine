@@ -55,8 +55,7 @@ _register(routes_engine_state_trail.router_event_executions)  # event executions
 _register(routes_engine_campaigns_trail.router_requests)  # requests
 _register(routes_engine_authoring_tail.router_tail)  # /agents
 _register(routes_engine_campaigns_trail.router_trail)  # agent calls, actions/{id}
-_register(routes_engine_authoring_body.router_body)  # authoring studio, world sub-resources
-_register(routes_engine_authoring_tail.router_end)  # /local-model
+_register(routes_engine_authoring_body.router_body)  # authoring studio, world sub-resources, /local-model
 
 # --- Re-exports -------------------------------------------------------------
 #
@@ -73,7 +72,7 @@ from app.api.routes_engine_actions import (  # noqa: E402  (re-export after regi
     _history_provider,
     _service,
 )
-from app.api.routes_engine_authoring_tail import local_model_status  # noqa: E402
+from app.api.routes_engine_authoring_body import local_model_status  # noqa: E402
 from app.api.routes_engine_state import (  # noqa: E402  (re-export after registration)
     LaneResponse,
     _debug_tools_enabled,

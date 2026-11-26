@@ -38,6 +38,21 @@ def default_db_path() -> str:
     return os.environ.get("SCENARIO_DB_PATH", os.path.join(_BACKEND_DIR, "scenarios.db"))
 
 
+#: Hit counts are a usage statistic, not state the game reads back on the
+#: critical path. Writing one row per recall put a synchronous commit on every
+#: turn that used a learned phrasing, in the same SQLite file the campaign
+#: state commits to. Counts are kept in memory and flushed in one transaction
+#: once enough have piled up (or when the table is read for display).
+_FLUSH_EVERY = 20
+_pending_hits: Dict[str, Dict[int, int]] = {}
+_pending_lock = Lock()
+
+
+def _pending_for(path: str) -> Dict[int, int]:
+    with _pending_lock:
+        return _pending_hits.setdefault(path, {})
+
+
 def normalise_phrase(text: str) -> str:
     """The key two utterances have to share to count as the same request."""
     value = _ENVELOPE.sub("", str(text or ""))
@@ -50,7 +65,8 @@ class IntentMemoryStore:
     """Learned utterance -> (action, target words), scoped per world."""
 
     def __init__(self, db_path: Optional[str] = None):
-        self._conn = sqlite3.connect(db_path or default_db_path(), check_same_thread=False)
+        self._path = os.path.abspath(db_path or default_db_path())
+        self._conn = sqlite3.connect(self._path, check_same_thread=False)
         self._lock = Lock()
         self._conn.execute(
             "CREATE TABLE IF NOT EXISTS intent_learnings ("
@@ -94,6 +110,7 @@ class IntentMemoryStore:
         action_name = str(action or "").strip()
         if not scope or not key or not action_name:
             return None
+        self.flush_hits()
         now = datetime.utcnow().isoformat()
         with self._lock:
             self._conn.execute(
@@ -116,7 +133,10 @@ class IntentMemoryStore:
 
     # ------------------------------------------------------------------- read
     def recall(self, scope_key: str, phrase: str, *, lang: str = "") -> Optional[Dict[str, Any]]:
-        """A learned reading, or None. A hit counts as a use of the row."""
+        """A learned reading, or None. A hit counts as a use of the row.
+
+        The count is buffered rather than committed per call: see _FLUSH_EVERY.
+        """
         key = normalise_phrase(phrase)
         scope = str(scope_key or "").strip()
         if not scope or not key:
@@ -127,22 +147,43 @@ class IntentMemoryStore:
                 "WHERE scope_key=? AND lang=? AND phrase=?",
                 (scope, str(lang or ""), key),
             ).fetchone()
-            if row is None:
-                return None
-            self._conn.execute(
-                "UPDATE intent_learnings SET hits=hits+1, updated_at=? WHERE id=?",
-                (datetime.utcnow().isoformat(), row[0]),
-            )
-            self._conn.commit()
+        if row is None:
+            return None
+        pending = _pending_for(self._path)
+        with _pending_lock:
+            pending[int(row[0])] = pending.get(int(row[0]), 0) + 1
+            mine = pending[int(row[0])]
+            owed = sum(pending.values())
+        if owed >= _FLUSH_EVERY:
+            self.flush_hits()
         return {
             "id": int(row[0]),
             "action": str(row[1]),
             "fragment": str(row[2]),
             "confidence": float(row[3]),
-            "hits": int(row[4]) + 1,
+            "hits": int(row[4]) + mine,
         }
 
+    def flush_hits(self) -> int:
+        """Write every buffered hit count in one transaction. Returns rows written."""
+        pending = _pending_for(self._path)
+        with _pending_lock:
+            batch = {row_id: count for row_id, count in pending.items() if count > 0}
+            for row_id in batch:
+                pending.pop(row_id, None)
+        if not batch:
+            return 0
+        now = datetime.utcnow().isoformat()
+        with self._lock:
+            self._conn.executemany(
+                "UPDATE intent_learnings SET hits=hits+?, updated_at=? WHERE id=?",
+                [(count, now, row_id) for row_id, count in batch.items()],
+            )
+            self._conn.commit()
+        return len(batch)
+
     def list(self, scope_key: Optional[str] = None, limit: int = 200) -> List[Dict[str, Any]]:
+        self.flush_hits()
         try:
             cap = max(1, min(int(limit), 1000))
         except (TypeError, ValueError):
@@ -175,7 +216,30 @@ class IntentMemoryStore:
             for r in rows
         ]
 
+    def get(self, row_id: int) -> Optional[Dict[str, Any]]:
+        row = self._conn.execute(
+            "SELECT id, scope_key, lang, phrase, action, fragment, confidence, hits, source, updated_at "
+            "FROM intent_learnings WHERE id=?",
+            (int(row_id),),
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "id": int(row[0]),
+            "scope_key": str(row[1]),
+            "lang": str(row[2]),
+            "phrase": str(row[3]),
+            "action": str(row[4]),
+            "fragment": str(row[5]),
+            "confidence": float(row[6]),
+            "hits": int(row[7]),
+            "source": str(row[8]),
+            "updated_at": str(row[9]),
+        }
+
     def delete(self, row_id: int) -> bool:
+        with _pending_lock:
+            _pending_hits.get(self._path, {}).pop(int(row_id), None)
         with self._lock:
             cur = self._conn.execute("DELETE FROM intent_learnings WHERE id=?", (int(row_id),))
             self._conn.commit()

@@ -57,6 +57,44 @@ def test_a_learning_is_scoped_to_its_world(tmp_path):
         store.close()
 
 
+def test_hit_counts_are_buffered_and_flushed_in_a_batch(tmp_path):
+    """A recall must not commit on the turn's critical path.
+
+    Counts pile up in memory (and are visible in the returned row) and reach
+    the file in one transaction once enough have collected.
+    """
+    path = str(tmp_path / "intent.db")
+    store = IntentMemoryStore(path)
+    try:
+        store.remember("w", "推开门", "open", "门")
+        # remember() wrote hits=1; the next 20 recalls make 21 in all, and the
+        # twentieth of them crosses the batch threshold.
+        for expected in range(2, 22):
+            assert store.recall("w", "推开门")["hits"] == expected
+    finally:
+        store.close()
+    # The threshold was crossed, so a fresh connection sees the write.
+    fresh = IntentMemoryStore(path)
+    try:
+        assert fresh.recall("w", "推开门")["hits"] == 22
+    finally:
+        fresh.close()
+
+
+def test_reading_the_table_flushes_pending_hits(tmp_path):
+    """The settings panel must show the count the player just earned."""
+    path = str(tmp_path / "intent.db")
+    store = IntentMemoryStore(path)
+    try:
+        store.remember("w", "推开门", "open", "门")
+        store.recall("w", "推开门")
+        store.recall("w", "推开门")
+        rows = store.list("w")
+        assert [row["hits"] for row in rows] == [3], rows
+    finally:
+        store.close()
+
+
 def test_a_repeat_reading_bumps_the_hit_count(tmp_path):
     store = IntentMemoryStore(str(tmp_path / "intent.db"))
     try:

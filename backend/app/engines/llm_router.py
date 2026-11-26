@@ -669,6 +669,11 @@ class LLMConfig:
 # otherwise editing .env alone has no effect — pydantic-settings populates the
 # settings object but never writes back into os.environ.
 from app.config import settings as _settings
+from app.config import (
+    local_llm_api_key as _configured_local_key,
+    local_llm_base_url as _configured_local_url,
+    local_llm_model as _configured_local_model,
+)
 
 _ANTHROPIC_PROXY_URL = _settings.anthropic_proxy_url or os.environ.get("ANTHROPIC_PROXY_URL", "")
 _ANTHROPIC_PROXY_KEY = _settings.anthropic_proxy_key or os.environ.get("ANTHROPIC_PROXY_KEY", "proxy")
@@ -688,15 +693,17 @@ _LOCAL_LLM_MODEL = _settings.local_llm_model or os.environ.get("LOCAL_LLM_MODEL"
 
 
 def _local_llm_url() -> str:
-    return _settings.local_llm_base_url or os.environ.get("LOCAL_LLM_BASE_URL", "") or _LOCAL_LLM_URL
+    # config.local_llm_base_url() reads the environment before the settings
+    # object, so a value written at runtime (settings panel, tests) applies.
+    return _configured_local_url() or _LOCAL_LLM_URL
 
 
 def _local_llm_key() -> str:
-    return _settings.local_llm_api_key or os.environ.get("LOCAL_LLM_API_KEY", "") or _LOCAL_LLM_KEY
+    return _configured_local_key() or _LOCAL_LLM_KEY
 
 
 def _local_llm_model() -> str:
-    return _settings.local_llm_model or os.environ.get("LOCAL_LLM_MODEL", "") or _LOCAL_LLM_MODEL
+    return _configured_local_model() or _LOCAL_LLM_MODEL
 # One custom OpenAI-compatible vendor (see app/config.py). It reuses the OPENAI
 # transport - litellm only needs the model string and api_base - so nothing else
 # in the router has to learn a new provider.

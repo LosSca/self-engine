@@ -103,7 +103,7 @@ reachable / available_models / detail`。它只读 `/v1/models`，不会触发�
 ```powershell
 cd <repo>/backend
 .\.venv\Scripts\python.exe scripts\check_local_model.py
-.\.venv\Scripts\python.exe -m pytest tests/engines/test_llm_router_local.py tests/api/test_local_model_status.py -q
+.\.venv\Scripts\python.exe -m pytest tests/engines/test_llm_router_local.py tests/api/test_routes_engine.py -q
 ```
 
 `scripts/e2e_local_narration.py` 会跑完整一局：建世界 → 绑定战役 → 观察 /

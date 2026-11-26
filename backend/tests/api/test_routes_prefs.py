@@ -57,3 +57,32 @@ def test_play_config_accepts_a_partial_write_of_the_directive_only(client):
     assert after["mode"] == before["mode"]
     assert after["max_depth"] == before["max_depth"]
     assert after["context_budget_chars"] == before["context_budget_chars"]
+
+def test_prefs_reject_a_non_finite_number(client):
+    # 1e400 parses to inf; storing it used to make the response unserialisable.
+    r = client.post(
+        "/api/prefs",
+        content='{"suggestions_temperature": 1e400}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert r.status_code == 400
+    assert "finite" in r.json()["detail"]
+
+
+def test_prefs_reject_out_of_range_and_wrong_types(client):
+    assert client.post("/api/prefs", json={"suggestions_count": 9}).status_code == 400
+    assert client.post("/api/prefs", json={"theme": 5}).status_code == 400
+    assert client.post("/api/prefs", json={"nsfw_mode": "yes"}).status_code == 400
+    # A valid boundary still round-trips.
+    ok = client.post("/api/prefs", json={"suggestions_count": 5, "theme": "dark"})
+    assert ok.status_code == 200
+    assert ok.json()["prefs"]["suggestions_count"] == 5
+
+
+def test_settings_reject_a_non_finite_temperature(client):
+    r = client.post(
+        "/api/settings",
+        content='{"temperature": 1e400}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert r.status_code == 422

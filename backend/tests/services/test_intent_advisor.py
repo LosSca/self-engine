@@ -61,6 +61,35 @@ def test_a_missing_confidence_is_zero_not_trusted():
     assert suggestion is not None and suggestion.confidence == 0.0
 
 
+# --------------------------------------------------------------- catalogue
+def test_the_catalogue_takes_its_target_needs_from_the_registry():
+    """The prompt must not drift from ActionSpec.
+
+    A hard-coded ("move", "take", "open", "use") list told the advisor that
+    equip, buy, sell, give_item and the rest needed no target, so it proposed
+    them with an empty fragment and the parser rejected every one.
+    """
+    from app.engines.action_registry import all_actions
+
+    lines = {}
+    for line in intent_advisor._catalogue().splitlines():
+        name, _, hint = line.partition(" - ")
+        lines[name.lstrip("- ").strip()] = hint.strip()
+
+    expected = {}
+    for spec in all_actions():
+        if spec.name == "custom":
+            continue
+        expected[spec.name] = {
+            "required": "a target is needed",
+            "optional": "target optional",
+            "none": "no target is needed",
+        }[spec.target]
+    assert lines == expected
+    assert lines["equip"] == "a target is needed"
+    assert lines["look"] == "no target is needed"
+
+
 # ------------------------------------------------------------------ advisor
 class _Router:
     def __init__(self, reply=None, raises=None, delay=0.0):

@@ -63,6 +63,99 @@ ALLOWED_KEYS = (
 )
 
 
+#: Numeric preferences and their inclusive bounds. A value outside the range
+#: is a client bug, not something to silently clamp: the UI slider and the
+#: stored value must agree, otherwise "saved 8" can mean "runs 5".
+NUMBER_PREFS = {
+    "temperature": (0.0, 2.0, False),
+    "max_tokens": (1, 200000, True),
+    "top_p": (0.0, 1.0, False),
+    "presence_penalty": (-2.0, 2.0, False),
+    "frequency_penalty": (-2.0, 2.0, False),
+    "narrator_max_tokens": (1, 200000, True),
+    "narrator_temperature": (0.0, 2.0, False),
+    "narrator_timeout": (1.0, 600.0, False),
+    "narrator_history_turns": (0, 100, True),
+    "suggestions_count": (2, 5, True),
+    "suggestions_temperature": (0.0, 2.0, False),
+    "suggestions_max_tokens": (60, 2000, True),
+    "suggestions_timeout": (2.0, 120.0, False),
+}
+
+BOOL_PREFS = frozenset(
+    {
+        "nsfw_mode",
+        "local_fallback_on_refusal",
+        "combat_enabled",
+        "narrator_show_rules",
+        "narrator_allow_ooc",
+        "suggestions_allow_speech",
+        "suggestions_allow_investigate",
+        "suggestions_use_story",
+    }
+)
+
+#: Free-text preferences and the longest value the prompt layer will accept.
+STRING_PREFS = {
+    "provider": 40,
+    "model": 200,
+    "content_policy": 40,
+    "theme": 40,
+    "custom_model": 200,
+    "default_narrator_prompt": 4000,
+    "narrator_style": 60,
+    "narrator_perspective": 40,
+    "narrator_length": 40,
+    "narrator_language_hint": 40,
+    "narrator_extra_rules": 4000,
+    "suggestions_extra_rules": 600,
+}
+
+
+def validate_prefs(values: Dict[str, Any]) -> Dict[str, Any]:
+    """Type-check and range-check a preferences write.
+
+    Raises ValueError with a client-readable message. Unknown keys are dropped
+    so a typo cannot become a silent data sink.
+    """
+    import math
+
+    cleaned: Dict[str, Any] = {}
+    for key, value in values.items():
+        if key not in ALLOWED_KEYS:
+            continue
+        if key in NUMBER_PREFS:
+            low, high, integer = NUMBER_PREFS[key]
+            # bool is an int subclass; True is not a temperature.
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"{key} must be a number")
+            number = float(value)
+            if not math.isfinite(number):
+                raise ValueError(f"{key} must be finite")
+            if integer:
+                if number != int(number):
+                    raise ValueError(f"{key} must be an integer")
+                number = int(number)
+            if not low <= number <= high:
+                raise ValueError(f"{key} must be between {low} and {high}")
+            cleaned[key] = number
+        elif key in BOOL_PREFS:
+            if not isinstance(value, bool):
+                raise ValueError(f"{key} must be true or false")
+            cleaned[key] = value
+        elif key in STRING_PREFS:
+            if not isinstance(value, str):
+                raise ValueError(f"{key} must be a string")
+            if len(value) > STRING_PREFS[key]:
+                raise ValueError(
+                    f"{key} must be at most {STRING_PREFS[key]} characters"
+                )
+            cleaned[key] = value
+        else:  # pragma: no cover - every ALLOWED_KEY is classified above
+            cleaned[key] = value
+    return cleaned
+
+
 def default_db_path() -> str:
     return os.environ.get(
         "SCENARIO_DB_PATH", os.path.join(_BACKEND_DIR, "scenarios.db")

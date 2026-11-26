@@ -1,6 +1,7 @@
 import hmac
 import ipaddress
 import logging
+import math
 import mimetypes
 import os
 import re
@@ -9,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -31,7 +33,7 @@ try:
 except ImportError:  # pragma: no cover - python-dotenv is a declared dependency
     pass
 
-from app.config import settings
+from app.config import local_llm_base_url, local_llm_model, settings
 
 if settings.debug:
     logging.basicConfig(level=logging.DEBUG)
@@ -69,6 +71,32 @@ async def _lifespan(_app):
 
 
 app = FastAPI(title="Project Lunar", version="0.5.0", lifespan=_lifespan)
+
+
+def _json_safe(value):
+    """Make a validation-error payload serialisable.
+
+    A request body like {"temperature": 1e400} parses to inf. Pydantic rejects
+    it, but FastAPI's default handler echoes the offending input back through
+    json.dumps, which refuses inf and turns a 422 into a 500.
+    """
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    return str(value)
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error_handler(request: Request, exc: RequestValidationError):
+    return JSONResponse(
+        status_code=422,
+        content={"detail": _json_safe(exc.errors())},
+    )
 
 if not os.environ.get("API_TOKEN", "").strip():
     logging.getLogger(__name__).warning(
@@ -292,8 +320,8 @@ class SettingsUpdateRequest(BaseModel):
 
     provider: str | None = None
     model: str | None = None
-    temperature: float | None = None
-    max_tokens: int | None = None
+    temperature: float | None = Field(default=None, ge=0.0, le=2.0, allow_inf_nan=False)
+    max_tokens: int | None = Field(default=None, ge=1, le=200000)
     # Content policy lives on the router rather than on a game session, so the
     # switch covers narration, generation and NPC speech alike.
     content_policy: str | None = None
@@ -452,12 +480,15 @@ def get_prefs():
 
 @app.post("/api/prefs")
 def update_prefs(req: PrefsUpdateRequest):
-    from app.db.prefs_store import ALLOWED_KEYS
+    from app.db.prefs_store import validate_prefs
 
     # extra="allow" 的字段落在 __pydantic_extra__ 里，model_dump() 不会带出来，
-    # 所以要和声明字段合并后再按白名单过滤。
+    # 所以要和声明字段合并后再按白名单过滤并做类型/范围校验。
     sent = {**req.model_dump(), **(req.__pydantic_extra__ or {})}
-    payload = {k: v for k, v in sent.items() if k in ALLOWED_KEYS}
+    try:
+        payload = validate_prefs(sent)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not payload:
         raise HTTPException(status_code=400, detail="no known preference keys")
     return {"status": "ok", "prefs": _save_prefs(payload)}
@@ -474,8 +505,8 @@ def get_settings():
         "auxiliary_model": _llm.config.primary_model,
         "temperature": _llm.config.temperature,
         "max_tokens": _llm.config.max_tokens,
-        "local_model": settings.local_llm_model,
-        "local_base_url": settings.local_llm_base_url,
+        "local_model": local_llm_model(),
+        "local_base_url": local_llm_base_url(),
         "content_policy": _llm.config.content_policy,
         "policy_choices": list(POLICY_CHOICES),
         "nsfw_provider": (

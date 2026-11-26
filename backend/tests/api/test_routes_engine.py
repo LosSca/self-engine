@@ -563,29 +563,29 @@ def test_action_types_lists_every_registered_action(client):
     assert "拿" in take["verbs"]
 
 
-@pytest.mark.asyncio
-async def test_local_model_status_reports_an_unreachable_server(monkeypatch):
-    from app.api import routes_engine
+def test_local_model_status_reports_an_unreachable_server(client, monkeypatch):
     from app.config import settings
 
     monkeypatch.setattr(settings, "local_llm_base_url", "http://127.0.0.1:1/v1")
     monkeypatch.setattr(settings, "local_llm_api_key", "")
-    status = await routes_engine.local_model_status()
-    assert status.configured is True
-    assert status.reachable is False
-    assert status.detail  # a readable failure, never an exception
+    response = client.get(f"{API}/local-model")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["configured"] is True
+    assert payload["reachable"] is False
+    assert payload["detail"]  # a readable failure, never an exception
 
 
-@pytest.mark.asyncio
-async def test_local_model_status_handles_missing_configuration(monkeypatch):
-    from app.api import routes_engine
+def test_local_model_status_handles_missing_configuration(client, monkeypatch):
     from app.config import settings
 
     monkeypatch.setattr(settings, "local_llm_base_url", "")
-    status = await routes_engine.local_model_status()
-    assert status.configured is False
-    assert status.reachable is False
-    assert "LOCAL_LLM_BASE_URL" in status.detail
+    response = client.get(f"{API}/local-model")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["configured"] is False
+    assert payload["reachable"] is False
+    assert "LOCAL_LLM_BASE_URL" in payload["detail"]
 
 
 def test_the_game_lane_builds_an_intent_advisor(monkeypatch):

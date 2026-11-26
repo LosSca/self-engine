@@ -270,3 +270,31 @@ def test_campaign_requests_list_the_recorded_turns(tmp_path, monkeypatch):
         detail = client.get("/api/v1/actions/req-applied")
         assert detail.status_code == 200, detail.text
         assert detail.json()["request"]["action"] == "move"
+
+def test_local_model_is_registered_exactly_once():
+    """A duplicate stashed away in tail.py used to shadow the body copy.
+
+    The facade re-exported the shadowed function, so a unit test could pass
+    while HTTP served the other implementation. Pin the wire topology instead.
+    The engine routes are nested in _IncludedRouter wrappers, so walk them.
+    """
+    from fastapi.routing import APIRoute
+
+    from app.main import app
+
+    def walk(routes):
+        for route in routes:
+            if isinstance(route, APIRoute):
+                yield route
+                continue
+            inner = getattr(route, "original_router", None) or getattr(route, "router", None)
+            if inner is not None:
+                yield from walk(inner.routes)
+
+    routes = [
+        route
+        for route in walk(app.routes)
+        if route.path.endswith("/local-model") and "GET" in route.methods
+    ]
+    assert len(routes) == 1
+    assert routes[0].endpoint.__module__ == "app.api.routes_engine_authoring_body"

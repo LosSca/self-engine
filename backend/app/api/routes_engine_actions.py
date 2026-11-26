@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 
 import asyncio
 import os
@@ -56,6 +57,53 @@ from app.api.routes_engine_state import (  # noqa: E402
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+#: How the optional model advice actually behaved, counted for the process.
+#: The advice layers degrade quietly by design (a broken model must never cost
+#: a turn), which used to leave an operator with only debug lines to explain a
+#: screen stuck on rule options. Counters make that visible; the API below
+#: serves them next to the campaign diagnostics.
+_SUGGESTION_OUTCOMES: Dict[str, int] = {}
+_SUGGESTION_LAST_ERROR = ""
+_SUGGESTION_LOCK = threading.Lock()
+
+
+def _note_suggestion_outcome(kind: str, exc: Optional[BaseException] = None) -> None:
+    global _SUGGESTION_LAST_ERROR
+    with _SUGGESTION_LOCK:
+        _SUGGESTION_OUTCOMES[kind] = _SUGGESTION_OUTCOMES.get(kind, 0) + 1
+        if exc is not None:
+            _SUGGESTION_LAST_ERROR = f"{type(exc).__name__}: {exc}"[:300]
+
+
+def suggestion_diagnostics() -> Dict[str, Any]:
+    """Process-lifetime counts of how the option layer answered."""
+    with _SUGGESTION_LOCK:
+        counts = dict(sorted(_SUGGESTION_OUTCOMES.items()))
+        last_error = _SUGGESTION_LAST_ERROR
+    return {
+        "outcomes": counts,
+        "total": sum(counts.values()),
+        "last_error": last_error,
+        "meaning": {
+            "model": "at least one model-written option survived verification",
+            "rules_no_model": "no engine model is configured; rule options only",
+            "rules_no_reply": "the model replied with nothing parseable",
+            "rules_filtered": "model options were all refused by the rules check",
+            "rules_error": "the option layer raised; rule options were kept",
+        },
+    }
+
+
+@router.get("/diagnostics/suggestions")
+def suggestions_diagnostics() -> Dict[str, Any]:
+    """What the advisory layers did, so a silent downgrade can be seen.
+
+    Advisory failure is not an error for the player - the turn still works -
+    but it is an operational fact, and the counts are the cheapest way to tell
+    "the model is off" apart from "the model answers and we drop it".
+    """
+    return suggestion_diagnostics()
 
 
 
@@ -843,9 +891,13 @@ async def _augment_payload_with_model(campaign_id: str, payload: dict) -> dict:
             guidance["story"] = story
         stats: dict[str, int] = {}
         chosen = _suggestion_settings()
-        written = await model_suggestions(
-            _turn_router(), guidance, fallback=(), stats=stats, **chosen
-        )
+        router = _turn_router()
+        if router is None:
+            # No model configured is a normal, observable state - not an error.
+            _note_suggestion_outcome("rules_no_model")
+            payload["suggestions_source"] = "rules_no_model"
+            return payload
+        written = await model_suggestions(router, guidance, fallback=(), stats=stats, **chosen)
         executable = _executable_options(campaign_id, written)
         model_kept = bool(executable)
         if len(executable) < chosen["count"]:
@@ -858,9 +910,23 @@ async def _augment_payload_with_model(campaign_id: str, payload: dict) -> dict:
         payload["suggestions"] = executable
         # "model" means at least one model option survived verification; once
         # they are all filtered this is a rules list even if the model replied.
-        payload["suggestions_source"] = "model" if model_kept else "rules"
-    except Exception:  # noqa: BLE001 - options must never break a turn
-        logger.debug("model suggestions unavailable for %s", campaign_id, exc_info=True)
+        if model_kept:
+            source = "model"
+        elif int(stats.get("model_options") or 0) > 0:
+            source = "rules_filtered"
+        else:
+            source = "rules_no_reply"
+        payload["suggestions_source"] = source
+        _note_suggestion_outcome(source)
+    except Exception as exc:  # noqa: BLE001 - options must never break a turn
+        payload["suggestions_source"] = "rules_error"
+        _note_suggestion_outcome("rules_error", exc)
+        logger.warning(
+            "model suggestions unavailable for %s; rule options kept: %s",
+            campaign_id,
+            exc,
+            exc_info=True,
+        )
     return payload
 
 
@@ -906,7 +972,9 @@ def _suggestion_settings() -> Dict[str, Any]:
             continue
         try:
             number = cast(float(raw))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not math.isfinite(number):
             continue
         if cast is int:
             number = int(round(float(number)))

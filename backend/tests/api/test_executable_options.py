@@ -96,3 +96,54 @@ def test_model_options_replace_rules_and_report_source(monkeypatch):
     assert actions[0] == "look"
     assert "wait" in actions
     assert out["suggestions_source"] == "model"
+
+
+def test_a_missing_router_is_reported_as_rules_only(monkeypatch):
+    import asyncio
+
+    from app.services import suggestions as suggestions_mod
+
+    _options(monkeypatch)
+    monkeypatch.setattr(rea, "_campaign_language", lambda cid: "en")
+    monkeypatch.setattr(rea, "_turn_router", lambda: None)
+    monkeypatch.setattr(suggestions_mod, "room_guidance", lambda world, state, language="en": {})
+
+    payload = {"result": {}, "suggestions": [{"action": "wait"}]}
+    out = asyncio.run(rea._augment_payload_with_model("camp-1", payload))
+    # The rules list is untouched, and the reason is stated instead of faked.
+    assert out["suggestions"] == [{"action": "wait"}]
+    assert out["suggestions_source"] == "rules_no_model"
+
+
+def test_a_broken_option_layer_is_counted_not_hidden(monkeypatch):
+    import asyncio
+
+    from app.services import suggestions as suggestions_mod
+    from app.services import suggestions_model
+
+    _options(monkeypatch)
+    monkeypatch.setattr(rea, "_campaign_language", lambda cid: "en")
+    monkeypatch.setattr(rea, "_turn_router", lambda: object())
+    monkeypatch.setattr(suggestions_mod, "room_guidance", lambda world, state, language="en": {})
+
+    async def boom(*a, **k):
+        raise RuntimeError("option model is gone")
+
+    monkeypatch.setattr(suggestions_model, "model_suggestions", boom)
+    before = rea.suggestion_diagnostics()["outcomes"].get("rules_error", 0)
+    payload = {"result": {}, "suggestions": [{"action": "wait"}]}
+    out = asyncio.run(rea._augment_payload_with_model("camp-1", payload))
+    assert out["suggestions"] == [{"action": "wait"}]
+    assert out["suggestions_source"] == "rules_error"
+    after = rea.suggestion_diagnostics()
+    assert after["outcomes"]["rules_error"] == before + 1
+    assert "option model is gone" in after["last_error"]
+
+
+def test_the_suggestion_diagnostics_endpoint_serves_the_counts(client):
+    resp = client.get("/api/v1/diagnostics/suggestions")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert isinstance(body["outcomes"], dict)
+    assert body["total"] == sum(body["outcomes"].values())
+    assert "rules_error" in body["meaning"]

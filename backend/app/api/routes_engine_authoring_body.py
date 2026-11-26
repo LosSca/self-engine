@@ -444,14 +444,14 @@ async def local_model_status():
     Read-only: lists /v1/models so the editor can show whether the local engine
     is up and which alias it serves, without sending a generation request.
     """
-    from app.config import settings
+    from app.config import local_llm_api_key, local_llm_base_url, local_llm_model
 
-    base_url = settings.local_llm_base_url.rstrip("/")
-    api_key = settings.local_llm_api_key or os.environ.get("LOCAL_LLM_API_KEY", "")
+    base_url = local_llm_base_url().rstrip("/")
+    api_key = local_llm_api_key()
     status = LocalModelStatus(
         configured=bool(base_url),
         base_url=base_url,
-        model=settings.local_llm_model,
+        model=local_llm_model(),
         api_key_set=bool(api_key),
         reachable=False,
     )
