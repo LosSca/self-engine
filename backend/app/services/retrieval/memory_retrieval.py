@@ -48,6 +48,7 @@ CHANNEL_ALIAS = "alias"
 CHANNEL_ENGINE = "engine"
 CHANNEL_FACT = "fact"
 CHANNEL_VECTOR = "vector"
+CHANNEL_GRAPH = "graph"
 
 
 @dataclass
@@ -306,6 +307,7 @@ def hybrid_rank(
     fusion_config: Optional[FusionConfig] = None,
     weights: RerankWeights = DEFAULT_RERANK_WEIGHTS,
     vector: Optional[object] = None,
+    graph: Optional[object] = None,
 ) -> HybridResult:
     """Run every channel, fuse with RRF, rerank, and report what happened.
 
@@ -344,6 +346,17 @@ def hybrid_rank(
     except (RuntimeError, ValueError, TypeError, KeyError, LookupError, OSError) as exc:
         result.degraded.append(CHANNEL_FACT)
         result.errors.append(f"{CHANNEL_FACT}: {type(exc).__name__}: {exc}")
+    if graph is not None:
+        # Multi-hop relationships from the structured fact store: an edge that
+        # mentions an entity the query names, plus the edges one or two hops
+        # out. Optional like the vector channel, so a missing store or a broken
+        # walk leaves the lexical and fact channels untouched.
+        try:
+            ranked_lists.append(list(graph.search(result.query) or []))
+        except (RuntimeError, ValueError, TypeError, KeyError, LookupError, OSError) as exc:
+            result.degraded.append(CHANNEL_GRAPH)
+            result.errors.append(f"{CHANNEL_GRAPH}: {type(exc).__name__}: {exc}")
+            logger.warning("graph channel failed for a memory query", exc_info=True)
     if vector is not None:
         # Optional and last on purpose: the semantic channel is the only one
         # that can rank a crystal by meaning alone, so it may still add a

@@ -40,7 +40,7 @@
   情景与作者工具 `/api/scenarios` 13 条，记忆 `/api/memory` 7 条，角色库 `/api/characters` 6 条，
   供应商 `/api/providers` 3 条，意图学习表 `/api/intent` 2 条，健康检查 2 条，
   全局设置 `/api/settings`、偏好 `/api/prefs`、战役角色 `/api/campaigns` 各 1 条
-- 代码：后端 120 个 Python 模块、170 个测试文件；前端 31 个组件、25 个 node:test 用例，页面与游戏内 13 个工具面板都按需懒加载
+- 代码：后端 120 个 Python 模块、172 个测试文件；前端 31 个组件、25 个 node:test 用例，页面与游戏内 13 个工具面板都按需懒加载
 - 模型：**不配置任何密钥也能完整游玩**——确定性叙事器按世界语言产出文本
 
 ### 一句话能做的事
@@ -116,6 +116,7 @@ SQLite（路径均可用环境变量覆盖）
   traces.db      LLM 调用追踪                                    LLM_TRACE_DB_PATH
         │
         └─(可选) Neo4j 知识图谱镜像 —— ENGINE_GRAPH_MIRROR=1 且配置密码时启用
+         （无 Neo4j 时多跳关系召回走 memory.db 的事实三元组，默认开，见「快速开始」）
 ```
 
 **关键不变量**（现状见 `docs/review-2026-11-26.md`；`docs/review-overview.md` 与 `docs/review-2026-11-15.md` 为历史快照，`docs/delivery_review.md` 保留交付审查）：
@@ -549,6 +550,12 @@ python launch.py --neo4j stop          # 停容器
 
 没有 Docker 也可以：用 Neo4j Desktop 或官方压缩包起一个 5.x，把 `bolt://localhost:7687`
 与密码填进 `.env` 即可；不改 `.env` 时把 `ENGINE_GRAPH_MIRROR` 设为 0 关掉镜像。
+
+> **不装 Neo4j 也有关系召回**：每回合提交后，`MemoryIngestionPipeline` 把事实写进
+> `memory.db`（默认确定性抽取，不调模型），记忆召回与知识召回各有一条通道从这些三元组做
+> 最多 2 跳的 BFS（`backend/app/services/retrieval/sqlite_graph.py`）。Neo4j 只额外提供带时间窗
+> 的图镜像；`MEMORY_FACT_INGEST=0` 关写入、`MEMORY_GRAPH_CHANNEL=0` 关多跳，都不影响回合结果。
+> 设计与验证见 [`docs/memory_multihop_handover.md`](docs/memory_multihop_handover.md)。
 
 ### 配置
 
@@ -998,7 +1005,7 @@ cd frontend && npx eslint src && npm run build
 > `TEMP` / `TMP` 必须设置：pytest 默认临时目录在部分 Windows 环境下不可写；
 > `-p no:cacheprovider` 同理，避免 `.pytest_cache` 写入失败。
 
-- 最近一次全量：**2201 passed / 8 skipped**、10 条 warning（skip 为未启动 Neo4j 的图谱测试），本机跑完 **70.61 秒**（随并行任务浮动）。
+- 最近一次全量：**2215 passed / 8 skipped**、10 条 warning（skip 为未启动 Neo4j 的图谱测试），本机跑完 **68.81 秒**（随并行任务浮动）。
   前端模块 **3045** 个，构建约 **2.6 秒**；eslint **0 error**（13 条既有的 `react-hooks/exhaustive-deps` 警告），`npm test` **25 passed**。
   游戏内面板全部懒加载，`GameCanvas` 首包由 114.75 kB 降到 39.55 kB（gzip 31.75 → 14.14）。
   `.github/workflows/` 里三条 CI（backend 三腿 pytest、frontend lint+build+unit tests、desktop 构建）守住这些数字；
@@ -1006,7 +1013,7 @@ cd frontend && npx eslint src && npm run build
 - 验收走查集中在 `backend/tests/api/test_acceptance_story.py`（5 个用例），覆盖 14 条验收：
   建世界/钥匙/拾取/无钥匙被拒/有钥匙通过/门状态与事件/任务进度/叙事/存档重载/幂等/
   叙事失败不回滚/非法事件配置/模拟只读/中文世界读中文。
-- 测试按 `backend/tests/{api,db,engines,models,services,scripts}` 分层（170 个测试文件），
+- 测试按 `backend/tests/{api,db,engines,models,services,scripts}` 分层（172 个测试文件），
   包括效果注册表对齐、事件分支、NPC 知识可见性、并发 CAS、幂等重放、内容策略与本地回退、
   角色路由与降级、NPC 档案的知识隔离、演化提案的「未写入不叫已采纳」、游戏时钟暂停即冻结等。
 - 架构场景跑成测试：`backend/tests/services/test_architecture_acceptance.py`（10 个用例）——
@@ -1017,7 +1024,7 @@ cd frontend && npx eslint src && npm run build
 - 前端构建先执行 `frontend/scripts/check-hook-order.mjs`，防止 `useCallback` 未声明就进依赖数组；
   页面全部懒加载，产物在 `frontend/dist`。
 - 数据层：`scenarios.db`（情景、知识、剧情线、预设、角色、偏好、供应商密钥）、`game_state.db`、
-  `events.db`、`memory.db`、`traces.db`。前四个的 `SCHEMA_VERSION` 为 **13 / 5 / 2 / 1**（`traces.db`
+  `events.db`、`memory.db`（结构化事实 + 证据 + 抽取 cursor）、`traces.db`。前四个的 `SCHEMA_VERSION` 为 **13 / 5 / 2 / 1**（`traces.db`
   无版本表），打开旧库时按版本增量迁移；路径分别可用 `SCENARIO_DB_PATH` / `GAME_STATE_DB_PATH` /
   `EVENT_DB_PATH` / `MEMORY_DB_PATH` / `LLM_TRACE_DB_PATH` 覆盖。
 

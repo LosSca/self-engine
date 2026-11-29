@@ -463,6 +463,26 @@ def _get_graphiti_engine():
         return None
 
 
+def _sqlite_graph_engine():
+    """The graph backend that needs no Neo4j: the SQLite fact store itself.
+
+    Returns None when the structured fact layer is off, so the knowledge path
+    runs lexically exactly as it did before this existed.
+    """
+    fact_store = getattr(_memory, "fact_store", None)
+    if fact_store is None:
+        return None
+    try:
+        from app.services.retrieval.sqlite_graph import SqliteGraphEngine, graph_channel_enabled
+
+        if not graph_channel_enabled():
+            return None
+        return SqliteGraphEngine(fact_store)
+    except (ImportError, RuntimeError, ValueError, TypeError, KeyError, LookupError, OSError) as exc:
+        logger.info("SQLite graph engine unavailable: %s", exc)
+        return None
+
+
 def build_graph_channel(campaign_id: str, scene_text: str, known_names):
     """The graph retrieval channel for one scene, or None.
 
@@ -478,6 +498,8 @@ def build_graph_channel(campaign_id: str, scene_text: str, known_names):
     if not campaign_id or not str(scene_text or "").strip():
         return None
     engine = _get_graphiti_engine()
+    if engine is None:
+        engine = _sqlite_graph_engine()
     if engine is None:
         return None
     from app.services.retrieval.graph_query import build_graph_query

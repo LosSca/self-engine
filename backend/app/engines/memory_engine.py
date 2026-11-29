@@ -31,6 +31,7 @@ from app.services.retrieval.memory_retrieval import (
     hybrid_rank,
 )
 from app.services.retrieval.query_builder import build_graph_query, build_memory_query
+from app.services.retrieval.sqlite_graph import SqliteGraphChannel, graph_channel_enabled
 from app.services.retrieval.tokenizer import tokenize_text
 from app.utils.json_parsing import parse_json_dict
 
@@ -1041,6 +1042,28 @@ class MemoryEngine:
         return channel
 
 
+    def _graph_channel(self, campaign_id: str):
+        """The multi-hop relationship channel, or None when it cannot run.
+
+        Built per turn on purpose: the channel holds a small cached adjacency
+        map, and a None here simply means the fusion ran without relationships
+        exactly as it did before this channel existed.
+        """
+        if not graph_channel_enabled():
+            return None
+        fact_store = self._facts
+        if fact_store is None:
+            return None
+        try:
+            return SqliteGraphChannel(
+                fact_store,
+                campaign_id,
+                entity_index=self._entity_index(campaign_id),
+            )
+        except (ImportError, RuntimeError, ValueError, TypeError, KeyError, LookupError, OSError) as exc:
+            logger.warning("graph recall unavailable for %s: %s", campaign_id, exc)
+            return None
+
     def _hybrid_recall(
         self,
         campaign_id: str,
@@ -1106,6 +1129,7 @@ class MemoryEngine:
                 focus=sorted(scene_entities | set(task_keywords)),
                 limit=self._HYBRID_CANDIDATE_LIMIT,
                 vector=self._vector_channel(campaign_id, docs),
+                graph=self._graph_channel(campaign_id),
             )
         except (RuntimeError, ValueError, TypeError, KeyError, LookupError, OSError) as exc:
             # A retrieval bug must not cost the player their recap: fall back

@@ -169,6 +169,8 @@ class GameSession(SessionRebuildMixin, PromptBlocksMixin):
         self._pending_auto_plot_chunks: list[str] = []
         # Observability: which narrator/world texts were handed to the graph.
         self._graphiti_ingests: list[tuple[str, str]] = []
+        # Observability for the SQLite fact layer: one small dict per turn.
+        self._fact_ingests: list[dict] = []
         self._setup_answers = setup_answers or {}
         self._combat_enabled = bool(combat_enabled)
         # Tone may reference {var} placeholders that draw from setup_answers
@@ -2015,6 +2017,11 @@ class GameSession(SessionRebuildMixin, PromptBlocksMixin):
             # Graphiti ingestion
             await self._ingest_to_graphiti(clean_response, "narrator_response")
 
+            # Structured facts (SQLite, no Neo4j): fold the committed turn into
+            # memory_facts so the multi-hop channel has something to walk. This
+            # is a fire-and-forget side effect - the narration is already out.
+            self._track_task(self._ingest_memory_facts())
+
             # World reactor tick (uses separate LLM call only for non-MICRO ticks)
             if self._graphiti:
                 world_ctx = await self._memory.build_context_window_async(self.campaign_id)
@@ -2253,6 +2260,11 @@ class GameSession(SessionRebuildMixin, PromptBlocksMixin):
             # Graphiti ingestion
             await self._ingest_to_graphiti(clean_response, "narrator_response")
 
+            # Structured facts (SQLite, no Neo4j): fold the committed turn into
+            # memory_facts so the multi-hop channel has something to walk. This
+            # is a fire-and-forget side effect - the narration is already out.
+            self._track_task(self._ingest_memory_facts())
+
             # Power level evaluation
             last_player_input = ""
             if len(self._history) >= 2:
@@ -2327,6 +2339,9 @@ class GameSession(SessionRebuildMixin, PromptBlocksMixin):
             yield f"[CRYSTAL]{json.dumps({'tier': crystal.tier.value, 'event_count': crystal.event_count})}"
 
         await self._ingest_to_graphiti(clean_response, "narrator_response")
+
+        # Structured facts (SQLite, no Neo4j): same hook as the streaming path.
+        self._track_task(self._ingest_memory_facts())
 
         last_player_input = ""
         if len(self._history) >= 2:
@@ -2718,6 +2733,48 @@ class GameSession(SessionRebuildMixin, PromptBlocksMixin):
         except Exception:  # noqa: BLE001 - Graphiti is an optional extra (see docs)
             logger.warning("Graphiti %s ingestion failed", description, exc_info=True)
 
+
+    async def _ingest_memory_facts(self) -> None:
+        """Fold committed events into the structured fact store (no Neo4j).
+
+        Deterministic extraction by default: no model call, no network. A
+        broken store or extractor costs a log line, never a turn - the player
+        has already received the narration by the time this runs.
+        """
+        if os.environ.get("MEMORY_FACT_INGEST", "1").strip().lower() in {"0", "false", "no", "off"}:
+            return
+        fact_store = getattr(self._memory, "fact_store", None)
+        if fact_store is None:
+            return
+        llm = None
+        if os.environ.get("MEMORY_FACT_LLM_EXTRACT", "0").strip().lower() in {"1", "true", "yes", "on"}:
+            llm = getattr(self._narrator, "_llm", None)
+        try:
+            from app.services.memory_ingestion import build_pipeline
+
+            report = await build_pipeline(
+                self._event_store, fact_store, llm=llm
+            ).ingest(self.campaign_id)
+        except Exception:  # noqa: BLE001 - a derived index, never a lost turn
+            logger.warning(
+                "Structured fact ingestion failed for %s", self.campaign_id, exc_info=True
+            )
+            return
+        self._fact_ingests.append(
+            {
+                "consumed": report.consumed_events,
+                "facts": len(report.fact_ids),
+                "errors": len(report.extractor_errors),
+            }
+        )
+        del self._fact_ingests[:-20]
+        if report.fact_ids:
+            try:
+                from app.services.retrieval.sqlite_graph import invalidate_graph_index
+
+                invalidate_graph_index(self.campaign_id)
+            except ImportError:  # pragma: no cover - import-time only
+                pass
 
     async def _maybe_trigger_auto_plot(self, world_context: str) -> AsyncIterator[str]:
         if not self._plot_generator or not self._auto_plot_rules:
