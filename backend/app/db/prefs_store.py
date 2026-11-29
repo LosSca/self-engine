@@ -139,8 +139,16 @@ def validate_prefs(values: Dict[str, Any]) -> Dict[str, Any]:
     for key, value in values.items():
         if key not in ALLOWED_KEYS:
             continue
+        if value is None:
+            # 显式 null（或数字字段的空串）表示「恢复跟随世界/预设」：删掉这一行，
+            # 而不是写一个 0 之类会被当成真实覆盖的值。
+            cleaned[key] = None
+            continue
         if key in NUMBER_PREFS:
             low, high, integer = NUMBER_PREFS[key]
+            if isinstance(value, str) and not value.strip():
+                cleaned[key] = None
+                continue
             # bool is an int subclass; True is not a temperature.
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise ValueError(f"{key} must be a number")
@@ -262,6 +270,11 @@ class PrefsStore:
         with self._lock:
             for key, value in values.items():
                 if key not in ALLOWED_KEYS:
+                    continue
+                if value is None:
+                    self._conn.execute(
+                        "DELETE FROM user_prefs WHERE key=?", (key,)
+                    )
                     continue
                 self._conn.execute(
                     "INSERT INTO user_prefs (key, value, updated_at) VALUES (?,?,?) "

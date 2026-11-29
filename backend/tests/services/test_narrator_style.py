@@ -22,9 +22,16 @@ def test_style_notes_translate_known_switches():
     assert "像说书人" in joined
 
 
-def test_style_notes_ignore_unknown_values():
+def test_style_notes_accept_custom_text():
+    notes = action_service.narrator_style_notes({
+        "narrator_style": "像老式广播剧，短句，避免形容词。",
+    })
+    assert notes == ["叙事风格要求：像老式广播剧，短句，避免形容词。"]
+
+
+def test_style_notes_ignore_blank_values():
     assert action_service.narrator_style_notes({
-        "narrator_style": "nonsense",
+        "narrator_style": "   ",
         "narrator_length": "",
         "narrator_language_hint": "   ",
     }) == []

@@ -9,6 +9,25 @@ from datetime import datetime
 from fastapi.testclient import TestClient
 
 
+def test_prefs_can_clear_a_numeric_override(client):
+    # 设置页的「留空跟随世界/预设」必须真的删掉旧覆盖，而不是留下一个 0。
+    r = client.post(
+        "/api/prefs",
+        json={"narrator_temperature": 1.1, "top_p": 0.9},
+    )
+    assert r.status_code == 200
+    assert r.json()["prefs"]["narrator_temperature"] == 1.1
+
+    cleared = client.post(
+        "/api/prefs",
+        json={"narrator_temperature": None, "top_p": ""},
+    )
+    assert cleared.status_code == 200
+    stored = cleared.json()["prefs"]
+    assert "narrator_temperature" not in stored
+    assert "top_p" not in stored
+
+
 def test_prefs_round_trip_keeps_only_allowed_keys(client):
     r = client.post(
         "/api/prefs",

@@ -428,11 +428,15 @@ def update_settings(req: SettingsUpdateRequest):
     }
 
 
-def _save_prefs(values: dict) -> dict:
+def _save_prefs(values: dict, *, keep_none: bool = False) -> dict:
     """Persist the browser-side preferences, ignoring unchecked/absent fields."""
     from app.db.prefs_store import get_prefs_store
 
-    cleaned = {k: v for k, v in values.items() if v is not None}
+    # keep_none=True 用于 /api/prefs：显式 null 表示删除该覆盖项，回到跟随世界/预设。
+    cleaned = (
+        dict(values) if keep_none
+        else {k: v for k, v in values.items() if v is not None}
+    )
     if not cleaned:
         return {}
     store = get_prefs_store()
@@ -541,7 +545,7 @@ def update_prefs(req: PrefsUpdateRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not payload:
         raise HTTPException(status_code=400, detail="no known preference keys")
-    return {"status": "ok", "prefs": _save_prefs(payload)}
+    return {"status": "ok", "prefs": _save_prefs(payload, keep_none=True)}
 
 
 @app.get("/api/settings")

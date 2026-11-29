@@ -7,11 +7,11 @@ const NUMBER_FIELDS = [
     min: 2, max: 5, step: 1, testid: 'sug-count',
   },
   {
-    key: 'temperature', label: '温度（0–2）', placeholder: '0.8',
+    key: 'temperature', label: '选项温度（0–2）', placeholder: '0.8',
     min: 0, max: 2, step: 0.05, testid: 'sug-temperature',
   },
   {
-    key: 'maxTokens', label: '最大输出 token', placeholder: '400',
+    key: 'maxTokens', label: '选项最大输出 token', placeholder: '400',
     min: 60, max: 2000, step: 50, testid: 'sug-max-tokens',
   },
   {

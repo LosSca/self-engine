@@ -3,16 +3,14 @@ import ApiTokenSection from '../general/ApiTokenSection.jsx'
 import ProviderSection from '../model/ProviderSection.jsx'
 import ModelSection from '../model/ModelSection.jsx'
 import ProviderKeysSection from '../model/ProviderKeysSection.jsx'
-import TemperatureSection from '../model/TemperatureSection.jsx'
-import MaxTokensSection from '../model/MaxTokensSection.jsx'
 
-// 一个「API 配置」入口收拢后端令牌、模型路由、服务商密钥与生成参数。
+// 「API 配置」只负责连接与模型：生成参数统一放在「叙事与写作」页，
+// 避免同一组温度/Token 在两个页面各出现一次。
 export default function ApiPage({
   apiToken, setApiToken,
   provider, availableProviders, onProviderChange,
   model, customModel, setCustomModel, setModel,
   currentProviderModels, modelError,
-  temp, setTemp, tokens, setTokens,
   providerRow, keyDraft, setKeyDraft, urlDraft, setUrlDraft,
   modelDraft, setModelDraft, providerBusy, providerMsg,
   saveKey, probeKey, clearKey,
@@ -21,7 +19,7 @@ export default function ApiPage({
     <div className="space-y-7">
       <PageHeader
         title="API 配置"
-        description="后端访问令牌、模型服务商、模型、各服务商密钥与生成参数都集中在这里。"
+        description="后端访问令牌、模型服务商、模型与各服务商密钥都集中在这里；生成参数在「叙事与写作」页。"
       />
       <ApiTokenSection apiToken={apiToken} setApiToken={setApiToken} />
       <ProviderSection
@@ -52,10 +50,6 @@ export default function ApiPage({
         probeKey={probeKey}
         clearKey={clearKey}
       />
-      <div className="pt-6 border-t border-[#e2ded6] grid gap-6 sm:grid-cols-2">
-        <TemperatureSection temp={temp} setTemp={setTemp} />
-        <MaxTokensSection tokens={tokens} setTokens={setTokens} />
-      </div>
     </div>
   )
 }

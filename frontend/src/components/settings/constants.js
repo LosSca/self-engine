@@ -1,3 +1,5 @@
+import { NARRATOR_STYLES } from '../../lib/narratorStyle.js'
+
 export const PROVIDERS = [
   { id: 'deepseek', label: 'DeepSeek', models: ['deepseek-v4-flash'] },
   { id: 'anthropic', label: 'Anthropic', models: ['claude-opus-5', 'claude-sonnet-5'] },
@@ -32,10 +34,8 @@ export const NAV_ITEMS = [
   {
     id: 'api',
     label: 'API 配置',
-    description: '后端访问令牌、模型服务商、模型、各服务商密钥与生成参数。',
-    sections: [
-      'api-token', 'provider', 'model', 'provider-keys', 'temperature', 'max-tokens',
-    ],
+    description: '后端访问令牌、模型服务商、模型与各服务商密钥；生成参数在「叙事与写作」。',
+    sections: ['api-token', 'provider', 'model', 'provider-keys'],
   },
   {
     id: 'search',
@@ -45,31 +45,21 @@ export const NAV_ITEMS = [
   },
   {
     id: 'narrative',
-    label: '叙事',
-    description: '叙事风格、人称、篇幅、提示词开关、采样参数与可点选项。',
+    label: '叙事与写作',
+    description: '写作指令是覆盖层；叙事风格、人称、生成参数、选项与额外要求是追加层，全部在这一页。',
     sections: [
+      'writing-global', 'writing-world',
       'narrative-style', 'narrative-perspective', 'narrative-length', 'narrative-hint',
-      'narrative-rules', 'narrative-ooc', 'narrative-sampling', 'suggestion-settings',
+      'narrative-rules', 'narrative-ooc',
+      'temperature', 'max-tokens', 'narrative-sampling',
+      'suggestion-settings', 'writing-extra-rules',
     ],
-  },
-  {
-    id: 'writing',
-    label: '写作',
-    description: '对所有世界生效的全局写作指令、当前世界的专属指令，以及额外写作要求。',
-    sections: ['writing-global', 'writing-world', 'writing-extra-rules'],
   },
 ]
 
-// 叙事风格开关：都只是给模型的语气提示，不改变规则判定。
-export const STYLE_OPTIONS = [
-  { id: '', label: '跟随世界' },
-  { id: 'concise', label: '简洁' },
-  { id: 'balanced', label: '均衡' },
-  { id: 'literary', label: '文学' },
-  { id: 'gothic', label: '阴郁' },
-  { id: 'wuxia', label: '武侠' },
-  { id: 'pulp', label: '通俗冒险' },
-]
+// 叙事风格预设：设置页与游戏内面板共用同一份文案（见 lib/narratorStyle.js）。
+// 用户也可以不选预设，直接输入自己的风格文本。
+export const STYLE_OPTIONS = NARRATOR_STYLES
 export const PERSPECTIVE_OPTIONS = [
   { id: '', label: '跟随世界' },
   { id: 'second', label: '第二人称' },

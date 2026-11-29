@@ -8,14 +8,14 @@ import {
 import { Settings, X, Save } from 'lucide-react'
 import { applyTheme, currentTheme } from '../lib/theme'
 import { readApiToken, writeApiToken } from '../main.jsx'
-import { C, PROVIDERS, NAV_ITEMS, numOrNull } from './settings/constants.js'
+import { C, PROVIDERS, NAV_ITEMS } from './settings/constants.js'
+import { narratorStyleText } from '../lib/narratorStyle.js'
 import { parseBoundedNumber } from './settings/validation.js'
 import SettingsNav from './settings/SettingsNav.jsx'
 import GeneralPage from './settings/pages/GeneralPage.jsx'
 import ApiPage from './settings/pages/ApiPage.jsx'
 import SearchPage from './settings/pages/SearchPage.jsx'
 import NarrativePage from './settings/pages/NarrativePage.jsx'
-import WritingPage from './settings/pages/WritingPage.jsx'
 
 // 选项参数的默认值与后端 _suggestion_settings 保持一致：留空保存时写回
 // 默认值，用户清空输入就等同于恢复默认，不会留下一个删不掉的旧数字。
@@ -47,8 +47,9 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
   const contentRef = useRef(null)
   const [provider, setProvider] = useState(llmProvider)
   const [model, setModel] = useState(llmModel)
-  const [temp, setTemp] = useState(temperature)
-  const [tokens, setTokens] = useState(maxTokens)
+  // 全局模型默认值没有界面入口后仍要原样写回，避免保存设置时把旧值改掉。
+  const temp = temperature
+  const tokens = maxTokens
   const [combat, setCombat] = useState(combatEnabled)
   const [nsfw, setNsfw] = useState(!!nsfwMode)
   const [refusalFallbackOn, setRefusalFallbackOn] = useState(refusalFallback !== false)
@@ -65,6 +66,8 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
   const [narrHint, setNarrHint] = useState('')
   const [showRules, setShowRules] = useState(false)
   const [allowOoc, setAllowOoc] = useState(false)
+  const [narrTemp, setNarrTemp] = useState('')
+  const [narrTokens, setNarrTokens] = useState('')
   const [topP, setTopP] = useState('')
   const [presence, setPresence] = useState('')
   const [frequency, setFrequency] = useState('')
@@ -149,12 +152,14 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
         if (prefs.theme) {
           setTheme(applyTheme(prefs.theme))
         }
-        if (typeof prefs.narrator_style === 'string') setNarrStyle(prefs.narrator_style)
+        if (typeof prefs.narrator_style === 'string') setNarrStyle(narratorStyleText(prefs.narrator_style))
         if (typeof prefs.narrator_perspective === 'string') setNarrPerspective(prefs.narrator_perspective)
         if (typeof prefs.narrator_length === 'string') setNarrLength(prefs.narrator_length)
         if (typeof prefs.narrator_language_hint === 'string') setNarrHint(prefs.narrator_language_hint)
         setShowRules(!!prefs.narrator_show_rules)
         setAllowOoc(!!prefs.narrator_allow_ooc)
+        if (prefs.narrator_temperature != null) setNarrTemp(String(prefs.narrator_temperature))
+        if (prefs.narrator_max_tokens != null) setNarrTokens(String(prefs.narrator_max_tokens))
         if (prefs.top_p != null) setTopP(String(prefs.top_p))
         if (prefs.presence_penalty != null) setPresence(String(prefs.presence_penalty))
         if (prefs.frequency_penalty != null) setFrequency(String(prefs.frequency_penalty))
@@ -300,6 +305,37 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
     }
     setSearchError('')
     setSearchErrorField('')
+    // 叙事采样：空串表示跟随世界/预设（保存时写 null 删除旧覆盖），非法值停在本页。
+    const parsedNarrTemp = parseBoundedNumber(narrTemp, { min: 0, max: 2 })
+    if (!parsedNarrTemp.ok) {
+      setNarrativeError(`叙事温度${parsedNarrTemp.error}。`)
+      setActiveItem('narrative')
+      return
+    }
+    const parsedNarrTokens = parseBoundedNumber(narrTokens, { min: 60, max: 200000, integer: true })
+    if (!parsedNarrTokens.ok) {
+      setNarrativeError(`叙事最大 Token${parsedNarrTokens.error}。`)
+      setActiveItem('narrative')
+      return
+    }
+    const parsedTopP = parseBoundedNumber(topP, { min: 0, max: 1 })
+    if (!parsedTopP.ok) {
+      setNarrativeError(`top_p${parsedTopP.error}。`)
+      setActiveItem('narrative')
+      return
+    }
+    const parsedPresence = parseBoundedNumber(presence, { min: -2, max: 2 })
+    if (!parsedPresence.ok) {
+      setNarrativeError(`存在惩罚${parsedPresence.error}。`)
+      setActiveItem('narrative')
+      return
+    }
+    const parsedFrequency = parseBoundedNumber(frequency, { min: -2, max: 2 })
+    if (!parsedFrequency.ok) {
+      setNarrativeError(`频率惩罚${parsedFrequency.error}。`)
+      setActiveItem('narrative')
+      return
+    }
     // 选项参数：空串保存默认值，非法值停在本页并指出具体字段。
     const parsedCount = parseBoundedNumber(suggestions.count, { min: 2, max: 5, integer: true, fallback: 3 })
     if (!parsedCount.ok) {
@@ -342,16 +378,18 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
       custom_model: provider === 'custom' ? customModel.trim() : undefined,
       default_narrator_prompt: directive,
       // 空串表示「跟随世界」：后端看到空值就不加任何提示词。
-      narrator_style: narrStyle,
+      narrator_style: narrStyle.slice(0, 60),
       narrator_perspective: narrPerspective,
       narrator_length: narrLength,
       narrator_language_hint: narrHint.slice(0, 40),
       narrator_extra_rules: extraRules.slice(0, 4000),
       narrator_show_rules: showRules,
       narrator_allow_ooc: allowOoc,
-      top_p: topP === '' ? undefined : numOrNull(topP, 0, 1),
-      presence_penalty: presence === '' ? undefined : numOrNull(presence, -2, 2),
-      frequency_penalty: frequency === '' ? undefined : numOrNull(frequency, -2, 2),
+      narrator_temperature: narrTemp.trim() === '' ? null : parsedNarrTemp.value,
+      narrator_max_tokens: narrTokens.trim() === '' ? null : parsedNarrTokens.value,
+      top_p: topP.trim() === '' ? null : parsedTopP.value,
+      presence_penalty: presence.trim() === '' ? null : parsedPresence.value,
+      frequency_penalty: frequency.trim() === '' ? null : parsedFrequency.value,
       suggestions_count: parsedCount.value,
       suggestions_temperature: parsedSuggestionTemperature.value,
       suggestions_max_tokens: parsedSuggestionTokens.value,
@@ -458,10 +496,6 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
             setModel={setModel}
             currentProviderModels={currentProviderModels}
             modelError={modelError}
-            temp={temp}
-            setTemp={setTemp}
-            tokens={tokens}
-            setTokens={setTokens}
             providerRow={providerRow}
             keyDraft={keyDraft}
             setKeyDraft={setKeyDraft}
@@ -495,6 +529,14 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
       case 'narrative':
         return (
           <NarrativePage
+            directive={directive}
+            setDirective={setDirective}
+            activeScenarioId={activeScenarioId}
+            worldDirective={worldDirective}
+            setWorldDirective={setWorldDirective}
+            directiveNotice={directiveNotice}
+            extraRules={extraRules}
+            setExtraRules={setExtraRules}
             narrStyle={narrStyle}
             setNarrStyle={setNarrStyle}
             narrPerspective={narrPerspective}
@@ -507,6 +549,10 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
             setShowRules={setShowRules}
             allowOoc={allowOoc}
             setAllowOoc={setAllowOoc}
+            narrTemp={narrTemp}
+            setNarrTemp={setNarrTemp}
+            narrTokens={narrTokens}
+            setNarrTokens={setNarrTokens}
             topP={topP}
             setTopP={setTopP}
             presence={presence}
@@ -516,19 +562,6 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
             suggestions={suggestions}
             onSuggestionsChange={updateSuggestion}
             error={narrativeError}
-          />
-        )
-      case 'writing':
-        return (
-          <WritingPage
-            directive={directive}
-            setDirective={setDirective}
-            activeScenarioId={activeScenarioId}
-            worldDirective={worldDirective}
-            setWorldDirective={setWorldDirective}
-            directiveNotice={directiveNotice}
-            extraRules={extraRules}
-            setExtraRules={setExtraRules}
           />
         )
       default:

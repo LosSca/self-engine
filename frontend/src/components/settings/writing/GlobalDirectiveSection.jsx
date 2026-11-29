@@ -15,8 +15,8 @@ export default function GlobalDirectiveSection({ directive, setDirective }) {
         className={C.input + ' leading-relaxed resize-y min-h-[180px]'}
       />
       <p className={C.help}>
-        追加在系统规则之后、随每次叙事发送，立刻生效：作为文风与人称约束，但不会推翻规则判定
-        （奖励、伤害、事件结果仍由规则决定）。{directive.length}/4000
+        排在预设系统提示之后；只有世界专属指令为空时才用它。它是一层完整的写作指令，
+        不会推翻规则判定（奖励、伤害、事件结果仍由规则决定）。{directive.length}/4000
       </p>
     </Card>
   )

@@ -5,6 +5,7 @@ import {
   fetchIntentLearnings, addIntentLearning, updateIntentLearning,
   deleteIntentLearning, clearIntentLearnings,
 } from '../api'
+import { NARRATOR_STYLES, narratorStyleText } from '../lib/narratorStyle.js'
 
 // 这一面板是叙事层与选项层的「参数面」：以前这些值写死在代码里，现在全部
 // 落在后端 prefs，改完作用于下一次行动，不需要重启也不需要改配置。
@@ -15,15 +16,7 @@ const TABS = [
   { id: 'learned', label: '学习表' },
 ]
 
-const STYLE_OPTIONS = [
-  { id: '', label: '跟随世界' },
-  { id: 'concise', label: '简洁' },
-  { id: 'balanced', label: '均衡' },
-  { id: 'literary', label: '文学' },
-  { id: 'gothic', label: '阴郁' },
-  { id: 'wuxia', label: '武侠' },
-  { id: 'pulp', label: '通俗冒险' },
-]
+const STYLE_OPTIONS = NARRATOR_STYLES
 const PERSPECTIVE_OPTIONS = [
   { id: '', label: '跟随世界' },
   { id: 'second', label: '第二人称' },
@@ -163,6 +156,8 @@ export default function NarrativeStudio({ open = true, onClose, campaignId, cont
       const prefs = data?.prefs || {}
       const next = { ...DEFAULTS }
       Object.keys(prefs).forEach((key) => { next[key] = prefs[key] })
+      // 老设置里存的是 concise/gothic 这类 id；面板统一显示成可编辑的风格文本。
+      next.narrator_style = narratorStyleText(prefs.narrator_style)
       setDraft(next)
       setPrefsReady(true)
       setError('')
@@ -200,7 +195,7 @@ export default function NarrativeStudio({ open = true, onClose, campaignId, cont
   }
 
   const saveNarrator = () => save({
-    narrator_style: draft.narrator_style || '',
+    narrator_style: (draft.narrator_style || '').slice(0, 60),
     narrator_perspective: draft.narrator_perspective || '',
     narrator_length: draft.narrator_length || '',
     narrator_language_hint: draft.narrator_language_hint || '',
@@ -386,10 +381,16 @@ export default function NarrativeStudio({ open = true, onClose, campaignId, cont
           <div className={C.card}>
             <div className="text-[11px] font-bold text-[#3f3a34] mb-2">叙述风格</div>
             <div className="flex flex-col gap-2.5">
-              <Field label="文风" hint="只影响语气与句式，不改变规则判定。">
-                <select className={C.input} value={draft.narrator_style || ''}
-                  onChange={(e) => setField('narrator_style', e.target.value)}>
-                  {STYLE_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+              <Field label="文风" hint="可直接输入，也可以从下面套用预设；只影响语气与句式，不改变规则判定。">
+                <input className={C.input} value={draft.narrator_style || ''} maxLength={60}
+                  placeholder="留空跟随世界；例如：冷峻克制，短句为主。"
+                  onChange={(e) => setField('narrator_style', e.target.value)} />
+                <select className={C.input + ' mt-2'} value=""
+                  onChange={(e) => { if (e.target.value) setField('narrator_style', e.target.value) }}>
+                  <option value="">套用预设…</option>
+                  {STYLE_OPTIONS.filter((o) => o.id).map((o) => (
+                    <option key={o.id} value={o.prompt}>{o.label}</option>
+                  ))}
                 </select>
               </Field>
               <Field label="人称">

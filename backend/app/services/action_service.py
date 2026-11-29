@@ -137,8 +137,13 @@ def narrator_style_notes(prefs: Optional[Dict[str, Any]] = None) -> List[str]:
     values = _prefs() if prefs is None else prefs
     notes: List[str] = []
     style = values.get("narrator_style")
-    if style in _STYLE_LABELS:
-        notes.append(_STYLE_LABELS[style])
+    if isinstance(style, str):
+        style_text = style.strip()
+        if style_text in _STYLE_LABELS:
+            notes.append(_STYLE_LABELS[style_text])
+        elif style_text:
+            # 设置页允许直接写自定义风格；这里按自由文本追加，长度与 prefs 上限一致。
+            notes.append(f"叙事风格要求：{style_text[:60]}")
     perspective = values.get("narrator_perspective")
     if perspective in _PERSPECTIVE_LABELS:
         notes.append(_PERSPECTIVE_LABELS[perspective])
