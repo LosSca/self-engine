@@ -6,9 +6,10 @@
 
 @layer base {
   /* App-wide scale. Tailwind sizes and spacing are in rem, so this is the
-     single knob for how large the interface renders. */
+     single knob for how large the interface renders. 100% is the browser
+     default; the old 80% made every text-xs/sm and control visibly small. */
   html {
-    font-size: 80%;
+    font-size: 100%;
   }
 
   body {
