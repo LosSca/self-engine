@@ -8,44 +8,27 @@ import {
 import { Settings, X, Save } from 'lucide-react'
 import { applyTheme, currentTheme } from '../lib/theme'
 import { readApiToken, writeApiToken } from '../main.jsx'
-import { C, PROVIDERS, NAV_GROUPS, numOrNull } from './settings/constants.js'
+import { C, PROVIDERS, NAV_ITEMS, numOrNull } from './settings/constants.js'
 import SettingsNav from './settings/SettingsNav.jsx'
-import ThemeSection from './settings/general/ThemeSection.jsx'
-import ContentPolicySection from './settings/general/ContentPolicySection.jsx'
-import ApiTokenSection from './settings/general/ApiTokenSection.jsx'
-import CombatSection from './settings/general/CombatSection.jsx'
-import ProviderSection from './settings/model/ProviderSection.jsx'
-import ModelSection from './settings/model/ModelSection.jsx'
-import ProviderKeysSection from './settings/model/ProviderKeysSection.jsx'
-import TemperatureSection from './settings/model/TemperatureSection.jsx'
-import MaxTokensSection from './settings/model/MaxTokensSection.jsx'
-import SearchEngineSection from './settings/search/SearchEngineSection.jsx'
-import SearchMaxSection from './settings/search/SearchMaxSection.jsx'
-import SearchTimeoutSection from './settings/search/SearchTimeoutSection.jsx'
-import SearchEndpointSection from './settings/search/SearchEndpointSection.jsx'
-import NarrativeStyleSection from './settings/narrative/NarrativeStyleSection.jsx'
-import NarrativePerspectiveSection from './settings/narrative/NarrativePerspectiveSection.jsx'
-import NarrativeLengthSection from './settings/narrative/NarrativeLengthSection.jsx'
-import NarrativeHintSection from './settings/narrative/NarrativeHintSection.jsx'
-import NarrativeRulesSection from './settings/narrative/NarrativeRulesSection.jsx'
-import NarrativeOocSection from './settings/narrative/NarrativeOocSection.jsx'
-import NarrativeSamplingSection from './settings/narrative/NarrativeSamplingSection.jsx'
-import GlobalDirectiveSection from './settings/writing/GlobalDirectiveSection.jsx'
-import WorldDirectiveSection from './settings/writing/WorldDirectiveSection.jsx'
+import GeneralPage from './settings/pages/GeneralPage.jsx'
+import ApiPage from './settings/pages/ApiPage.jsx'
+import SearchPage from './settings/pages/SearchPage.jsx'
+import NarrativePage from './settings/pages/NarrativePage.jsx'
+import WritingPage from './settings/pages/WritingPage.jsx'
 
 /**
  * 设置面板。两个用途共用一个组件：
  * - 游戏内（sidebar / tool dock）：可以额外保存「战斗模式」，因为那是战役级开关；
  * - 首页 / 新建世界 / 角色库：只有全局设置，不显示战役开关。
  *
- * 渲染按设置项拆到 ./settings/ 下；本文件只保留共享状态、读取与保存流程。
+ * 渲染按大类拆到 ./settings/pages/ 下；本文件只保留共享状态、读取与保存流程。
  */
 export default function SettingsPanel({ onClose, activeScenarioId }) {
   const {
     llmProvider, llmModel, temperature, maxTokens, combatEnabled,
     nsfwMode, refusalFallback, activeCampaignId, updateSettings,
   } = useGameStore()
-  const [activeItem, setActiveItem] = useState('theme')
+  const [activeItem, setActiveItem] = useState('general')
   const [searchErrorField, setSearchErrorField] = useState('')
   const contentRef = useRef(null)
   const [provider, setProvider] = useState(llmProvider)
@@ -95,14 +78,6 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
   // 配置不了。入口属于界面，可用性由下面的提示语负责。
   const availableProviders = PROVIDERS
   const currentProviderModels = PROVIDERS.find((p) => p.id === provider)?.models || []
-
-  // 左侧只列出当前可用的设置项：战斗模式属于战役级开关，没有战役时不出现。
-  const navGroups = NAV_GROUPS
-    .map((group) => ({
-      ...group,
-      items: group.items.filter((item) => !item.requiresCampaign || activeCampaignId),
-    }))
-    .filter((group) => group.items.length)
 
   const handleProviderChange = (newProvider) => {
     setProvider(newProvider)
@@ -206,10 +181,6 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
   useEffect(() => { reloadProviders() }, [])
 
   useEffect(() => {
-    if (activeItem === 'combat' && !activeCampaignId) setActiveItem('theme')
-  }, [activeCampaignId, activeItem])
-
-  useEffect(() => {
     contentRef.current?.scrollTo({ top: 0 })
   }, [activeItem])
 
@@ -277,19 +248,19 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
     if (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > 10) {
       setSearchError('检索结果数必须是 1～10 的整数。')
       setSearchErrorField('search-max')
-      setActiveItem('search-max')
+      setActiveItem('search')
       return
     }
     if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 60) {
       setSearchError('检索超时必须是 1～60 秒。')
       setSearchErrorField('search-timeout')
-      setActiveItem('search-timeout')
+      setActiveItem('search')
       return
     }
     if (baseUrl && !/^https?:\/\/[^\s]+$/i.test(baseUrl)) {
       setSearchError('自定义端点必须为空，或以 http:// / https:// 开头的地址。')
       setSearchErrorField('search-base-url')
-      setActiveItem('search-base-url')
+      setActiveItem('search')
       return
     }
     setSearchError('')
@@ -390,46 +361,38 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
   }
   const renderItem = () => {
     switch (activeItem) {
-      case 'theme':
-        return <ThemeSection theme={theme} setTheme={setTheme} />
-      case 'content-policy':
+      case 'general':
         return (
-          <ContentPolicySection
+          <GeneralPage
+            theme={theme}
+            setTheme={setTheme}
             nsfw={nsfw}
             setNsfw={setNsfw}
             refusalFallbackOn={refusalFallbackOn}
             setRefusalFallbackOn={setRefusalFallbackOn}
+            combat={combat}
+            setCombat={setCombat}
+            hasCampaign={!!activeCampaignId}
           />
         )
-      case 'api-token':
-        return <ApiTokenSection apiToken={apiToken} setApiToken={setApiToken} />
-      case 'combat':
-        return activeCampaignId
-          ? <CombatSection combat={combat} setCombat={setCombat} />
-          : null
-      case 'provider':
+      case 'api':
         return (
-          <ProviderSection
+          <ApiPage
+            apiToken={apiToken}
+            setApiToken={setApiToken}
             provider={provider}
             availableProviders={availableProviders}
             onProviderChange={handleProviderChange}
-          />
-        )
-      case 'model':
-        return (
-          <ModelSection
-            provider={provider}
             model={model}
             customModel={customModel}
             setCustomModel={setCustomModel}
             setModel={setModel}
             currentProviderModels={currentProviderModels}
             modelError={modelError}
-          />
-        )
-      case 'provider-keys':
-        return (
-          <ProviderKeysSection
+            temp={temp}
+            setTemp={setTemp}
+            tokens={tokens}
+            setTokens={setTokens}
             providerRow={providerRow}
             keyDraft={keyDraft}
             setKeyDraft={setKeyDraft}
@@ -444,56 +407,37 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
             clearKey={clearKey}
           />
         )
-      case 'temperature':
-        return <TemperatureSection temp={temp} setTemp={setTemp} />
-      case 'max-tokens':
-        return <MaxTokensSection tokens={tokens} setTokens={setTokens} />
-      case 'search-engine':
-        return <SearchEngineSection searchEngine={searchEngine} setSearchEngine={setSearchEngine} />
-      case 'search-max':
+      case 'search':
         return (
-          <SearchMaxSection
+          <SearchPage
+            searchEngine={searchEngine}
+            setSearchEngine={setSearchEngine}
             searchMax={searchMax}
             setSearchMax={setSearchMax}
-            error={searchErrorField === 'search-max' ? searchError : ''}
-          />
-        )
-      case 'search-timeout':
-        return (
-          <SearchTimeoutSection
             searchTimeout={searchTimeout}
             setSearchTimeout={setSearchTimeout}
-            error={searchErrorField === 'search-timeout' ? searchError : ''}
-          />
-        )
-      case 'search-base-url':
-        return (
-          <SearchEndpointSection
             searchBaseUrl={searchBaseUrl}
             setSearchBaseUrl={setSearchBaseUrl}
-            searchError={searchErrorField === 'search-base-url' ? searchError : ''}
+            maxError={searchErrorField === 'search-max' ? searchError : ''}
+            timeoutError={searchErrorField === 'search-timeout' ? searchError : ''}
+            baseUrlError={searchErrorField === 'search-base-url' ? searchError : ''}
           />
         )
-      case 'narrative-style':
-        return <NarrativeStyleSection narrStyle={narrStyle} setNarrStyle={setNarrStyle} />
-      case 'narrative-perspective':
+      case 'narrative':
         return (
-          <NarrativePerspectiveSection
+          <NarrativePage
+            narrStyle={narrStyle}
+            setNarrStyle={setNarrStyle}
             narrPerspective={narrPerspective}
             setNarrPerspective={setNarrPerspective}
-          />
-        )
-      case 'narrative-length':
-        return <NarrativeLengthSection narrLength={narrLength} setNarrLength={setNarrLength} />
-      case 'narrative-hint':
-        return <NarrativeHintSection narrHint={narrHint} setNarrHint={setNarrHint} />
-      case 'narrative-rules':
-        return <NarrativeRulesSection showRules={showRules} setShowRules={setShowRules} />
-      case 'narrative-ooc':
-        return <NarrativeOocSection allowOoc={allowOoc} setAllowOoc={setAllowOoc} />
-      case 'narrative-sampling':
-        return (
-          <NarrativeSamplingSection
+            narrLength={narrLength}
+            setNarrLength={setNarrLength}
+            narrHint={narrHint}
+            setNarrHint={setNarrHint}
+            showRules={showRules}
+            setShowRules={setShowRules}
+            allowOoc={allowOoc}
+            setAllowOoc={setAllowOoc}
             topP={topP}
             setTopP={setTopP}
             presence={presence}
@@ -502,11 +446,11 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
             setFrequency={setFrequency}
           />
         )
-      case 'writing-global':
-        return <GlobalDirectiveSection directive={directive} setDirective={setDirective} />
-      case 'writing-world':
+      case 'writing':
         return (
-          <WorldDirectiveSection
+          <WritingPage
+            directive={directive}
+            setDirective={setDirective}
             activeScenarioId={activeScenarioId}
             worldDirective={worldDirective}
             setWorldDirective={setWorldDirective}
@@ -542,12 +486,12 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
 
         <div className="flex-1 min-h-0 flex">
           <aside className="hidden md:flex w-56 shrink-0 flex-col border-r border-[#e2ded6] overflow-y-auto custom-scrollbar px-3 py-5">
-            <SettingsNav groups={navGroups} activeItem={activeItem} onSelect={setActiveItem} />
+            <SettingsNav items={NAV_ITEMS} activeItem={activeItem} onSelect={setActiveItem} />
           </aside>
 
           <div className="flex-1 min-w-0 flex flex-col">
             <div className="md:hidden px-5 pt-4 pb-3 border-b border-[#e2ded6]">
-              <label htmlFor="settings-item-select" className={C.label}>设置项</label>
+              <label htmlFor="settings-item-select" className={C.label}>设置大类</label>
               <select
                 id="settings-item-select"
                 data-testid="settings-item-select"
@@ -555,18 +499,14 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
                 onChange={(e) => setActiveItem(e.target.value)}
                 className={C.input}
               >
-                {navGroups.map((group) => (
-                  <optgroup key={group.id} label={group.label}>
-                    {group.items.map((item) => (
-                      <option key={item.id} value={item.id}>{item.label}</option>
-                    ))}
-                  </optgroup>
+                {NAV_ITEMS.map((item) => (
+                  <option key={item.id} value={item.id}>{item.label}</option>
                 ))}
               </select>
             </div>
 
             <div ref={contentRef} data-testid="settings-content" className="flex-1 overflow-y-auto custom-scrollbar px-5 sm:px-7 py-5 sm:py-6">
-              {modelError && activeItem !== 'model' && (
+              {modelError && activeItem !== 'api' && (
                 <div className="mb-5 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
                   {modelError}
                 </div>

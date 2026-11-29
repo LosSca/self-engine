@@ -25,7 +25,7 @@ export default function ModelSection({
       )}
       {provider === 'custom' && (
         <p className={C.help}>
-          地址、密钥与默认模型在「API 密钥」里填（也可以写在 .env：CUSTOM_LLM_BASE_URL /
+          地址、密钥与默认模型在下方的「模型服务商密钥」里填（也可以写在 .env：CUSTOM_LLM_BASE_URL /
           CUSTOM_LLM_API_KEY / CUSTOM_LLM_MODEL）。填什么模型就发什么模型名，密钥不会回到浏览器。
         </p>
       )}

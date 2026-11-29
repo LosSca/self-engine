@@ -20,58 +20,43 @@ export const API_KEY_ROWS = [
   { id: 'custom', label: '自定义兼容接口' },
 ]
 
-export const NAV_GROUPS = [
+// 左侧导航按「大类」分组：一个入口对应一整页设置。
+// sections 只用于回归测试，确认合并后没有漏掉任何原有设置项。
+export const NAV_ITEMS = [
   {
     id: 'general',
     label: '通用',
-    items: [
-      { id: 'theme', label: '界面主题' },
-      { id: 'content-policy', label: '内容策略' },
-      { id: 'api-token', label: 'API 令牌' },
-      { id: 'combat', label: '战斗模式', requiresCampaign: true },
-    ],
+    description: '界面主题、内容策略，以及进入战役后才会出现的战斗开关。',
+    sections: ['theme', 'content-policy', 'combat'],
   },
   {
-    id: 'model',
-    label: '模型',
-    items: [
-      { id: 'provider', label: '模型服务商' },
-      { id: 'model', label: '模型' },
-      { id: 'provider-keys', label: 'API 密钥' },
-      { id: 'temperature', label: '创造性' },
-      { id: 'max-tokens', label: '最大 Token' },
+    id: 'api',
+    label: 'API 配置',
+    description: '后端访问令牌、模型服务商、模型、各服务商密钥与生成参数。',
+    sections: [
+      'api-token', 'provider', 'model', 'provider-keys', 'temperature', 'max-tokens',
     ],
   },
   {
     id: 'search',
-    label: '搜索',
-    items: [
-      { id: 'search-engine', label: '搜索方式' },
-      { id: 'search-max', label: '结果数' },
-      { id: 'search-timeout', label: '超时' },
-      { id: 'search-base-url', label: '自定义端点' },
-    ],
+    label: '联网搜索',
+    description: '检索方式、每次取回的结果数、超时与自定义端点。',
+    sections: ['search-engine', 'search-max', 'search-timeout', 'search-base-url'],
   },
   {
     id: 'narrative',
     label: '叙事',
-    items: [
-      { id: 'narrative-style', label: '叙事风格' },
-      { id: 'narrative-perspective', label: '人称' },
-      { id: 'narrative-length', label: '篇幅' },
-      { id: 'narrative-hint', label: '语气参考' },
-      { id: 'narrative-rules', label: '判定提示' },
-      { id: 'narrative-ooc', label: '场外提示' },
-      { id: 'narrative-sampling', label: '采样参数' },
+    description: '叙事风格、人称、篇幅、提示词开关与采样参数。',
+    sections: [
+      'narrative-style', 'narrative-perspective', 'narrative-length', 'narrative-hint',
+      'narrative-rules', 'narrative-ooc', 'narrative-sampling',
     ],
   },
   {
     id: 'writing',
     label: '写作',
-    items: [
-      { id: 'writing-global', label: '全局写作指令' },
-      { id: 'writing-world', label: '世界专属指令' },
-    ],
+    description: '对所有世界生效的全局写作指令，以及当前世界的专属指令。',
+    sections: ['writing-global', 'writing-world'],
   },
 ]
 

@@ -13,7 +13,7 @@ export default function NarrativeSamplingSection({
   return (
     <Section
       label="采样参数（留空跟随世界/预设）"
-      help="只有填了才会覆盖世界自带的采样值；温度与最大 token 在「模型」分组。"
+      help="只有填了才会覆盖世界自带的采样值；温度与最大 token 在「API 配置」里。"
     >
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
         {fields.map((field) => (

@@ -1,5 +1,16 @@
 import { C } from './constants.js'
 
+export function PageHeader({ title, description }) {
+  return (
+    <header className="pb-4 border-b border-[#e2ded6]">
+      <h3 className="text-base font-bold tracking-[0.12em] text-[#1a1a1a]">{title}</h3>
+      {description && (
+        <p className="text-sm leading-relaxed text-[#6f6a62] mt-2">{description}</p>
+      )}
+    </header>
+  )
+}
+
 export function Section({ label, help, children, className = '' }) {
   return (
     <div className={className}>

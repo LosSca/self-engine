@@ -1,28 +1,21 @@
 import { C } from './constants.js'
 
-export default function SettingsNav({ groups, activeItem, onSelect }) {
+// 一个大类一个入口，页内再按小节组织；左侧不再列具体设置项。
+export default function SettingsNav({ items, activeItem, onSelect }) {
   return (
-    <nav aria-label="设置项" data-testid="settings-nav" className="space-y-5">
-      {groups.map((group) => (
-        <div key={group.id} data-testid={`settings-group-${group.id}`}>
-          <div className="px-3 mb-1.5 text-[11px] font-bold uppercase tracking-[0.16em] text-[#8a857c]">
-            {group.label}
-          </div>
-          <div className="space-y-0.5">
-            {group.items.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onSelect(item.id)}
-                aria-current={activeItem === item.id ? 'page' : undefined}
-                data-testid={`settings-item-${item.id}`}
-                className={C.navItem(activeItem === item.id)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-        </div>
+    <nav aria-label="设置大类" data-testid="settings-nav" className="space-y-1">
+      {items.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          title={item.description}
+          onClick={() => onSelect(item.id)}
+          aria-current={activeItem === item.id ? 'page' : undefined}
+          data-testid={`settings-item-${item.id}`}
+          className={C.navItem(activeItem === item.id)}
+        >
+          {item.label}
+        </button>
       ))}
     </nav>
   )
