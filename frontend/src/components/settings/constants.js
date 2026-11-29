@@ -20,12 +20,59 @@ export const API_KEY_ROWS = [
   { id: 'custom', label: '自定义兼容接口' },
 ]
 
-export const TABS = [
-  { id: 'general', label: '通用' },
-  { id: 'model', label: '模型' },
-  { id: 'search', label: '搜索' },
-  { id: 'narrative', label: '叙事' },
-  { id: 'writing', label: '写作指令' },
+export const NAV_GROUPS = [
+  {
+    id: 'general',
+    label: '通用',
+    items: [
+      { id: 'theme', label: '界面主题' },
+      { id: 'content-policy', label: '内容策略' },
+      { id: 'api-token', label: 'API 令牌' },
+      { id: 'combat', label: '战斗模式', requiresCampaign: true },
+    ],
+  },
+  {
+    id: 'model',
+    label: '模型',
+    items: [
+      { id: 'provider', label: '模型服务商' },
+      { id: 'model', label: '模型' },
+      { id: 'provider-keys', label: 'API 密钥' },
+      { id: 'temperature', label: '创造性' },
+      { id: 'max-tokens', label: '最大 Token' },
+    ],
+  },
+  {
+    id: 'search',
+    label: '搜索',
+    items: [
+      { id: 'search-engine', label: '搜索方式' },
+      { id: 'search-max', label: '结果数' },
+      { id: 'search-timeout', label: '超时' },
+      { id: 'search-base-url', label: '自定义端点' },
+    ],
+  },
+  {
+    id: 'narrative',
+    label: '叙事',
+    items: [
+      { id: 'narrative-style', label: '叙事风格' },
+      { id: 'narrative-perspective', label: '人称' },
+      { id: 'narrative-length', label: '篇幅' },
+      { id: 'narrative-hint', label: '语气参考' },
+      { id: 'narrative-rules', label: '判定提示' },
+      { id: 'narrative-ooc', label: '场外提示' },
+      { id: 'narrative-sampling', label: '采样参数' },
+    ],
+  },
+  {
+    id: 'writing',
+    label: '写作',
+    items: [
+      { id: 'writing-global', label: '全局写作指令' },
+      { id: 'writing-world', label: '世界专属指令' },
+    ],
+  },
 ]
 
 // 叙事风格开关：都只是给模型的语气提示，不改变规则判定。
@@ -73,6 +120,12 @@ export const C = {
     + (on
       ? 'bg-[#3f3a34] text-white border-[#262421]'
       : 'bg-white text-[#5c574f] border-[#d8d4cc] hover:border-[#8a857c]')
+  ),
+  navItem: (on) => (
+    'w-full text-left px-3 py-2.5 rounded-lg text-sm transition-colors '
+    + (on
+      ? 'bg-[#e8e5de] text-[#1a1a1a] font-semibold'
+      : 'text-[#5c574f] hover:bg-[#efede8] hover:text-[#1a1a1a]')
   ),
 }
 

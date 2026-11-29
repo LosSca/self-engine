@@ -3,7 +3,10 @@ import { Section } from '../ui.jsx'
 
 export default function SearchEngineSection({ searchEngine, setSearchEngine }) {
   return (
-    <Section label="搜索方式">
+    <Section
+      label="搜索方式"
+      help="所有生成入口默认先检索再生成；保存后下一次生成生效，重启后仍保留。"
+    >
       <select
         value={searchEngine}
         onChange={(e) => setSearchEngine(e.target.value)}

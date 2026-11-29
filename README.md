@@ -40,7 +40,7 @@
   情景与作者工具 `/api/scenarios` 13 条，记忆 `/api/memory` 7 条，角色库 `/api/characters` 6 条，
   供应商 `/api/providers` 3 条，意图学习表 `/api/intent` 2 条，健康检查 2 条，
   全局设置 `/api/settings`、偏好 `/api/prefs`、战役角色 `/api/campaigns` 各 1 条
-- 代码：后端 120 个 Python 模块、170 个测试文件；前端 31 个组件、17 个 node:test 用例，页面与游戏内 13 个工具面板都按需懒加载
+- 代码：后端 120 个 Python 模块、170 个测试文件；前端 31 个组件、19 个 node:test 用例，页面与游戏内 13 个工具面板都按需懒加载
 - 模型：**不配置任何密钥也能完整游玩**——确定性叙事器按世界语言产出文本
 
 ### 一句话能做的事
@@ -55,7 +55,7 @@
 | 把叙事和选项调成自己的口味 | 侧栏「叙事与选项」：文风、人称、篇幅、温度、超时、记忆轮数、额外写作要求；选项条数与允许的类型 | 不需要 |
 | 让一句没听懂的话变成真动作，第二次就记住 | `ENGINE_INTENT_ADVISOR=1`，加「叙事与选项 → 学习表」；顾问答对的那次写进表，同句第二次不再问模型 | 需要 |
 | 让作者草稿"长一点" | 角色库 / 情景工坊的「生成」「继续写」按钮；默认联网取材，可单次关闭 | 需要 |
-| 让生成先查真实资料 | 所有生成入口默认「联网生成」；设置面板「搜索」页可换引擎、结果数、超时或自建 SearxNG 端点，搜索为空或失败时能补关键词重试 | 需要 |
+| 让生成先查真实资料 | 所有生成入口默认「联网生成」；设置面板左侧「搜索」组可换引擎、结果数、超时或自建 SearxNG 端点，搜索为空或失败时能补关键词重试 | 需要 |
 | 换个模型只换一个角色 | `AGENTS_NARRATIVE_MODEL` 等环境变量，或调试台「模型调用」页签看路由 | 不需要 |
 | 换一个起步世界 | `GET /api/v1/world-presets`：奇幻村庄、雾镇、轨道站、荒野营地 | 不需要 |
 | 让模型写得更好 | 设置面板选供应商与预设；上游拒绝时可自动改走本地模型 | 需要 |
@@ -606,7 +606,7 @@ NEO4J_PASSWORD=
 根据已结算的状态与效果生成确定性文本，不联网、零成本。
 
 **大部分设置在界面里就能改**：设置面板改完的值存进服务端的 `user_prefs` 表
-（`GET/POST /api/prefs`），换浏览器或换设备仍然生效。其中「搜索」页控制联网生成的
+（`GET/POST /api/prefs`），换浏览器或换设备仍然生效。其中左侧「搜索」组控制联网生成的
 引擎（自动 / DuckDuckGo / Bing / 自定义）、结果数、超时与自定义端点，保存后下一次生成
 立即使用，重启后保留。**API 访问令牌不在其中**——
 它只留在当前标签页的 `sessionStorage`，关掉标签页即失效。
@@ -997,8 +997,8 @@ cd frontend && npx eslint src && npm run build
 > `-p no:cacheprovider` 同理，避免 `.pytest_cache` 写入失败。
 
 - 最近一次全量：**2198 passed / 8 skipped**、10 条 warning（skip 为未启动 Neo4j 的图谱测试），本机跑完 **75.21 秒**（随并行任务浮动）。
-  前端模块 **2988** 个，构建约 **2.5 秒**；eslint **0 error**（13 条既有的 `react-hooks/exhaustive-deps` 警告），`npm test` **14 passed**。
-  游戏内面板全部懒加载，`GameCanvas` 首包由 114.75 kB 降到 39.37 kB（gzip 31.75 → 14.07）。
+  前端模块 **3037** 个，构建约 **2.5 秒**；eslint **0 error**（13 条既有的 `react-hooks/exhaustive-deps` 警告），`npm test` **19 passed**。
+  游戏内面板全部懒加载，`GameCanvas` 首包由 114.75 kB 降到 39.55 kB（gzip 31.75 → 14.14）。
   `.github/workflows/` 里三条 CI（backend 三腿 pytest、frontend lint+build+unit tests、desktop 构建）守住这些数字；
   后端矩阵覆盖 Python 3.11/3.13 与 Windows runner，锁定依赖腿用 `backend/requirements.lock` 复现。
 - 验收走查集中在 `backend/tests/api/test_acceptance_story.py`（5 个用例），覆盖 14 条验收：
