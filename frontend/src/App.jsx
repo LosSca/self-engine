@@ -514,6 +514,13 @@ const AppShell = ({ children }) => {
   // 而不是只挂在游戏内的工具面板上。
   const [settingsOpen, setSettingsOpen] = useState(false)
   const activeScenarioId = useGameStore((s) => s.activeScenario?.id)
+  // 生成结果里的「打开设置配置模型」按钮不一定长在设置面板旁边：
+  // 用事件把请求送到这里，避免每个作者界面各自维护一份弹层。
+  useEffect(() => {
+    const open = () => setSettingsOpen(true)
+    window.addEventListener('lunar:open-settings', open)
+    return () => window.removeEventListener('lunar:open-settings', open)
+  }, [])
   return (
     <div className="flex h-screen [height:100dvh] bg-[#f6f5f1] overflow-hidden">
       <Sidebar

@@ -77,6 +77,10 @@ class GenerateWorldRequest(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=4000)
     preset_id: str = ""
     language: str = "中文"
+    #: 默认联网：真实地名、人物、神话与作品设定比模型记忆可靠。作者可在
+    #: 单次生成里关掉；关闭只影响这一次，不改全局设置。
+    search: bool = True
+    search_query: str = Field("", max_length=200)
 
 
 class WorldSummary(BaseModel):
@@ -110,6 +114,13 @@ class WorldWriteResponse(BaseModel):
     quests: int = 0
     updated_at: str = ""
     created_at: str = ""
+    #: /worlds/generate returns the full draft plus how it was grounded; keep
+    #: these optional so the plain POST /worlds response is unchanged.
+    counts: Optional[Dict[str, int]] = None
+    world: Optional[Dict[str, Any]] = None
+    provider: str = ""
+    fallback_reason: str = ""
+    search: Optional[Dict[str, Any]] = None
 
 
 class _MapRef(BaseModel):
@@ -187,6 +198,8 @@ class AuthorScenarioRequest(BaseModel):
     #: Persist what came back.  Validation still runs when False, which makes
     #: this a dry run of the authoring pipeline.
     save: bool = True
+    search: bool = True
+    search_query: str = Field("", max_length=200)
 
 
 class AuthorScenarioResponse(BaseModel):
@@ -199,6 +212,9 @@ class AuthorScenarioResponse(BaseModel):
     knowledge_ids: List[str] = Field(default_factory=list)
     warnings: List[str] = Field(default_factory=list)
     counts: Dict[str, int] = Field(default_factory=dict)
+    provider: str = ""
+    fallback_reason: str = ""
+    search: Optional[Dict[str, Any]] = None
 
 
 class EvolutionStatementView(BaseModel):
@@ -750,10 +766,26 @@ async def generate_world(body: GenerateWorldRequest):
                 status_code=503,
                 detail="未配置可用模型：请先设置供应商密钥或本地模型",
             )
+        from app.services.web_search import format_untrusted_notes, run_search
+
+        search_outcome = await run_search(
+            body.search_query.strip() or body.prompt,
+            enabled=body.search,
+        )
+        search_notes = (
+            format_untrusted_notes(search_outcome.results)
+            if search_outcome.results
+            else ""
+        )
         world_id = f"ai_{uuid4().hex[:8]}"
         try:
             draft = await ai_generator.generate_world(
-                router, body.prompt, body.scenario_id, world_id, body.language
+                router,
+                body.prompt,
+                body.scenario_id,
+                world_id,
+                body.language,
+                search_notes,
             )
         except ai_generator.GenerationError as exc:
             raise HTTPException(status_code=502, detail=str(exc))
@@ -765,6 +797,8 @@ async def generate_world(body: GenerateWorldRequest):
             "name": world.name,
             "counts": draft["counting"],
             "world": world.model_dump(mode="json"),
+            "provider": "llm",
+            "search": search_outcome.as_dict(),
         }
     finally:
         game_store.close()
@@ -812,6 +846,17 @@ async def author_scenario(body: AuthorScenarioRequest):
                 status_code=503,
                 detail="未配置可用模型：请先设置供应商密钥或本地模型",
             )
+        from app.services.web_search import format_untrusted_notes, run_search
+
+        search_outcome = await run_search(
+            body.search_query.strip() or body.prompt,
+            enabled=body.search,
+        )
+        search_notes = (
+            format_untrusted_notes(search_outcome.results)
+            if search_outcome.results
+            else ""
+        )
         world_id = f"ai_{uuid4().hex[:8]}"
         try:
             draft = await scenario_author.author_scenario(
@@ -821,6 +866,7 @@ async def author_scenario(body: AuthorScenarioRequest):
                 scenario_id,
                 body.language,
                 body.location_count,
+                search_notes=search_notes,
             )
         except ai_generator.GenerationError as exc:
             raise HTTPException(status_code=502, detail=str(exc))
@@ -841,6 +887,8 @@ async def author_scenario(body: AuthorScenarioRequest):
                 scenario_title=title,
                 warnings=list(draft.get("warnings") or []),
                 counts=counts,
+                provider="llm",
+                search=search_outcome.as_dict(),
             )
         applied = scenario_author.apply_authored_scenario(
             scenario_store,
@@ -860,6 +908,8 @@ async def author_scenario(body: AuthorScenarioRequest):
             knowledge_ids=applied["knowledge_ids"],
             warnings=applied["warnings"],
             counts=counts,
+            provider="llm",
+            search=search_outcome.as_dict(),
         )
     finally:
         game_store.close()

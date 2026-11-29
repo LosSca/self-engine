@@ -50,6 +50,7 @@ import {
   enterWork,
 } from '../api'
 import WorldMapGraph from './WorldMapGraph'
+import GenerationFeedback from './GenerationFeedback'
 import { WORLD_TEMPLATES } from '../data/worldTemplates'
 
 const CONDITION_KINDS = [
@@ -1682,6 +1683,8 @@ export default function WorldStudio({ open, onClose, scenarioId, campaignId }) {
   const [templateKey, setTemplateKey] = useState('demo')
   const [aiWorldPrompt, setAiWorldPrompt] = useState('')
   const [aiWorldBusy, setAiWorldBusy] = useState(false)
+  const [aiWorldSearch, setAiWorldSearch] = useState(true)
+  const [aiWorldResult, setAiWorldResult] = useState(null)
   const [builtinActions, setBuiltinActions] = useState([])
   const [works, setWorks] = useState([])
   const [worksBusy, setWorksBusy] = useState(false)
@@ -1690,6 +1693,7 @@ export default function WorldStudio({ open, onClose, scenarioId, campaignId }) {
   const [authorPrompt, setAuthorPrompt] = useState('')
   const [authorBusy, setAuthorBusy] = useState(false)
   const [authorDryRun, setAuthorDryRun] = useState(true)
+  const [authorSearch, setAuthorSearch] = useState(true)
   const [authorResult, setAuthorResult] = useState(null)
   const [memoryTarget, setMemoryTarget] = useState('')
   const [memoryBusy, setMemoryBusy] = useState(false)
@@ -1946,16 +1950,20 @@ export default function WorldStudio({ open, onClose, scenarioId, campaignId }) {
     }
   }
 
-  const generateAiWorld = async () => {
+  const generateAiWorld = async (searchQuery = '') => {
     if (!aiWorldPrompt.trim() || aiWorldBusy) return
     setAiWorldBusy(true)
     setErrors([])
     setNotice('')
+    setAiWorldResult(null)
     try {
       const result = await generateWorldFromPrompt({
         scenarioId: scenarioId || '',
         prompt: aiWorldPrompt,
+        search: aiWorldSearch,
+        searchQuery,
       })
+      setAiWorldResult(result)
       const list = await fetchWorlds(scenarioId || undefined)
       setWorlds(list || [])
       setWorldId(result.world_id)
@@ -2014,7 +2022,7 @@ export default function WorldStudio({ open, onClose, scenarioId, campaignId }) {
     }
   }
 
-  const authorCurrentScenario = async () => {
+  const authorCurrentScenario = async (searchQuery = '') => {
     if (!authorPrompt.trim() || authorBusy) return
     setAuthorBusy(true)
     setErrors([])
@@ -2025,6 +2033,8 @@ export default function WorldStudio({ open, onClose, scenarioId, campaignId }) {
         prompt: authorPrompt,
         scenarioId: scenarioId || '',
         save: !authorDryRun,
+        search: authorSearch,
+        searchQuery,
       })
       setAuthorResult(result)
       if (result.status === 'saved') {
@@ -2546,13 +2556,30 @@ export default function WorldStudio({ open, onClose, scenarioId, campaignId }) {
                   onChange={(e) => setAiWorldPrompt(e.target.value)}
                   placeholder="描述地点、人物、冲突与目标，越具体越好。"
                 />
-                <button
-                  onClick={generateAiWorld}
-                  disabled={aiWorldBusy || !aiWorldPrompt.trim()}
-                  className="self-start px-4 py-2 rounded-xl bg-[#0e7c8c] text-white text-xs font-bold hover:bg-[#0b6b79] disabled:opacity-40"
-                >
-                  {aiWorldBusy ? '生成中…' : 'AI 生成并保存世界'}
-                </button>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    onClick={() => generateAiWorld()}
+                    disabled={aiWorldBusy || !aiWorldPrompt.trim()}
+                    className="px-4 py-2 rounded-xl bg-[#0e7c8c] text-white text-xs font-bold hover:bg-[#0b6b79] disabled:opacity-40"
+                  >
+                    {aiWorldBusy ? '生成中…' : 'AI 生成并保存世界'}
+                  </button>
+                  <label className="flex items-center gap-2 text-[11px] text-[#5c574f]">
+                    <input
+                      type="checkbox"
+                      checked={aiWorldSearch}
+                      onChange={(e) => setAiWorldSearch(e.target.checked)}
+                    />
+                    联网检索
+                  </label>
+                </div>
+                <GenerationFeedback
+                  result={aiWorldResult}
+                  onRetry={(query) => generateAiWorld(query)}
+                  busy={aiWorldBusy}
+                  tone="dark"
+                  testId="ai-world-feedback"
+                />
               </div>
             </div>
           )}
@@ -2570,15 +2597,30 @@ export default function WorldStudio({ open, onClose, scenarioId, campaignId }) {
                   onChange={(e) => setAiWorldPrompt(e.target.value)}
                   placeholder="例如：一座被潮汐封锁的渔村，中央灯塔、地下盐窖和一位隐瞒海难的船主。"
                 />
-                <div>
+                <div className="flex flex-wrap items-center gap-3">
                   <button
-                    onClick={generateAiWorld}
+                    onClick={() => generateAiWorld()}
                     disabled={aiWorldBusy || !aiWorldPrompt.trim()}
                     className="px-4 py-2 rounded-xl bg-[#0e7c8c] text-white text-xs font-bold hover:bg-[#0b6b79] disabled:opacity-40"
                   >
                     {aiWorldBusy ? '生成中…' : 'AI 生成并保存世界'}
                   </button>
+                  <label className="flex items-center gap-2 text-[11px] text-[#5c574f]">
+                    <input
+                      type="checkbox"
+                      checked={aiWorldSearch}
+                      onChange={(e) => setAiWorldSearch(e.target.checked)}
+                    />
+                    联网检索
+                  </label>
                 </div>
+                <GenerationFeedback
+                  result={aiWorldResult}
+                  onRetry={(query) => generateAiWorld(query)}
+                  busy={aiWorldBusy}
+                  tone="dark"
+                  testId="ai-world-feedback"
+                />
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <SectionNote>
@@ -2828,10 +2870,18 @@ export default function WorldStudio({ open, onClose, scenarioId, campaignId }) {
                   />
                   只试运行，不保存
                 </label>
+                <label className="flex items-center gap-2 text-[11px] text-[#5c574f]">
+                  <input
+                    type="checkbox"
+                    checked={authorSearch}
+                    onChange={(e) => setAuthorSearch(e.target.checked)}
+                  />
+                  联网检索
+                </label>
                 <button
                   className={primaryButton}
                   disabled={authorBusy || !authorPrompt.trim() || !scenarioId}
-                  onClick={authorCurrentScenario}
+                  onClick={() => authorCurrentScenario()}
                 >
                   {authorBusy ? '生成中…' : authorDryRun ? '试运行' : '生成并保存'}
                 </button>
@@ -2839,6 +2889,14 @@ export default function WorldStudio({ open, onClose, scenarioId, campaignId }) {
                   <span className="text-[11px] text-amber-300/70">先选一个场景，剧本才会保存到它名下。</span>
                 )}
               </div>
+
+              <GenerationFeedback
+                result={authorResult}
+                onRetry={(query) => authorCurrentScenario(query)}
+                busy={authorBusy}
+                tone="light"
+                testId="author-feedback"
+              />
 
               {authorResult && (
                 <div className="rounded-2xl border border-[#e4e0d8] bg-[#fbfaf7] p-4 flex flex-col gap-3">

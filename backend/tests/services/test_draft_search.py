@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from app.services import draft_generator as dg
 from app.services import web_search as ws
+from app.services.web_search import SearchOutcome
 
 
 class _DeadRouter:
@@ -23,15 +24,25 @@ class _RecordingRouter:
 async def test_draft_uses_search_notes_when_asked(monkeypatch):
     seen = {}
 
-    async def fake_search(query, *, limit=None):
+    async def fake_search(query, *, enabled=True, limit=None, config=None):
         seen["query"] = query
-        return [{"title": "Beowulf", "url": "https://example.org", "snippet": "Old English epic."}]
+        seen["enabled"] = enabled
+        return SearchOutcome(
+            requested=True,
+            status="ok",
+            engine="bing",
+            query=query,
+            count=1,
+            message="已参考 1 条检索结果。",
+            results=[{"title": "Beowulf", "url": "https://example.org", "snippet": "Old English epic."}],
+        )
 
-    monkeypatch.setattr("app.services.web_search.web_search", fake_search)
+    monkeypatch.setattr("app.services.web_search.run_search", fake_search)
     router = _RecordingRouter()
     text, provider = await dg.generate_draft("character", topic="贝奥武夫", router=router, search=True)
 
     assert (text, provider) == ("drafted", "llm")
+    assert seen["enabled"] is True
     assert seen["query"].startswith("贝奥武夫")
     prompt = router.messages[-1]["content"]
     assert "WEB NOTES" in prompt

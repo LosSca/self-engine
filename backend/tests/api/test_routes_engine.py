@@ -828,7 +828,9 @@ def test_author_saves_the_draft_into_the_chosen_scenario(client, tmp_path, monke
         "warnings": ["第 2 条知识未通过校验"],
     }
 
-    async def fake_author(router, prompt, world_id, scenario_id, language="中文", location_count=6):
+    async def fake_author(
+        router, prompt, world_id, scenario_id, language="中文", location_count=6, search_notes=""
+    ):
         assert scenario_id == scenario.id
         return package
 
@@ -838,7 +840,7 @@ def test_author_saves_the_draft_into_the_chosen_scenario(client, tmp_path, monke
 
     res = client.post(
         "/api/v1/scenarios/author",
-        json={"prompt": "雾中的港口", "scenario_id": scenario.id},
+        json={"prompt": "雾中的港口", "scenario_id": scenario.id, "search": False},
     )
     assert res.status_code == 200, res.text
     body = res.json()

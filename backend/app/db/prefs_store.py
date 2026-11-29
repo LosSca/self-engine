@@ -62,6 +62,12 @@ ALLOWED_KEYS = (
     "suggestions_allow_speech",
     "suggestions_allow_investigate",
     "suggestions_use_story",
+    #: 联网生成：引擎、结果数、超时与自定义端点。默认联网，但用户可在这里
+    #: 换成某个引擎或自建 SearxNG；保存后下一次生成立即生效，重启后仍保留。
+    "search_engine",
+    "search_max_results",
+    "search_timeout_seconds",
+    "search_base_url",
 )
 
 
@@ -82,6 +88,8 @@ NUMBER_PREFS = {
     "suggestions_temperature": (0.0, 2.0, False),
     "suggestions_max_tokens": (60, 2000, True),
     "suggestions_timeout": (2.0, 120.0, False),
+    "search_max_results": (1, 10, True),
+    "search_timeout_seconds": (1.0, 60.0, False),
 }
 
 BOOL_PREFS = frozenset(
@@ -111,7 +119,12 @@ STRING_PREFS = {
     "narrator_language_hint": 40,
     "narrator_extra_rules": 4000,
     "suggestions_extra_rules": 600,
+    "search_engine": 20,
+    "search_base_url": 500,
 }
+
+#: Engines the search layer understands. "auto" walks the keyless chain.
+SEARCH_ENGINE_CHOICES = ("auto", "duckduckgo", "bing", "custom")
 
 
 def validate_prefs(values: Dict[str, Any]) -> Dict[str, Any]:
@@ -144,6 +157,32 @@ def validate_prefs(values: Dict[str, Any]) -> Dict[str, Any]:
         elif key in BOOL_PREFS:
             if not isinstance(value, bool):
                 raise ValueError(f"{key} must be true or false")
+            cleaned[key] = value
+        elif key == "search_engine":
+            if not isinstance(value, str):
+                raise ValueError("search_engine must be a string")
+            value = value.strip().lower()
+            if value not in SEARCH_ENGINE_CHOICES:
+                raise ValueError(
+                    "search_engine must be one of " + ", ".join(SEARCH_ENGINE_CHOICES)
+                )
+            cleaned[key] = value
+        elif key == "search_base_url":
+            if not isinstance(value, str):
+                raise ValueError("search_base_url must be a string")
+            value = value.strip()
+            if len(value) > STRING_PREFS[key]:
+                raise ValueError(
+                    f"search_base_url must be at most {STRING_PREFS[key]} characters"
+                )
+            if value:
+                from urllib.parse import urlsplit
+
+                parsed = urlsplit(value)
+                if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                    raise ValueError(
+                        "search_base_url must be empty or an http(s) URL"
+                    )
             cleaned[key] = value
         elif key in STRING_PREFS:
             if not isinstance(value, str):

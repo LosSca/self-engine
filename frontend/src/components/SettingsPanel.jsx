@@ -34,6 +34,7 @@ const API_KEY_ROWS = [
 const TABS = [
   { id: 'general', label: '通用' },
   { id: 'model', label: '模型' },
+  { id: 'search', label: '搜索' },
   { id: 'narrative', label: '叙事' },
   { id: 'writing', label: '写作指令' },
 ]
@@ -125,6 +126,12 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
   const [topP, setTopP] = useState('')
   const [presence, setPresence] = useState('')
   const [frequency, setFrequency] = useState('')
+  // 联网检索：四个值都存在后端 prefs，下次启动仍生效；默认值由后端给。
+  const [searchEngine, setSearchEngine] = useState('auto')
+  const [searchMax, setSearchMax] = useState('5')
+  const [searchTimeout, setSearchTimeout] = useState('8')
+  const [searchBaseUrl, setSearchBaseUrl] = useState('')
+  const [searchError, setSearchError] = useState('')
   // 写作指令：全局一份（所有世界都吃），世界自己的一行覆盖全局。
   const [directive, setDirective] = useState('')
   const [worldDirective, setWorldDirective] = useState('')
@@ -201,6 +208,13 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
         if (prefs.top_p != null) setTopP(String(prefs.top_p))
         if (prefs.presence_penalty != null) setPresence(String(prefs.presence_penalty))
         if (prefs.frequency_penalty != null) setFrequency(String(prefs.frequency_penalty))
+        // 展示后端解析后的有效值（含 .env 里的旧配置），而不是只看 prefs 里
+        // 有没有写过：没写过的用户也应该看到当前真正会用的引擎与端点。
+        const search = data?.search || {}
+        if (typeof search.engine === 'string') setSearchEngine(search.engine)
+        if (search.max_results != null) setSearchMax(String(search.max_results))
+        if (search.timeout_seconds != null) setSearchTimeout(String(search.timeout_seconds))
+        if (typeof search.base_url === 'string') setSearchBaseUrl(search.base_url)
       })
       .catch(() => {})
     return () => { alive = false }
@@ -297,6 +311,25 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
   }
 
   const handleSave = async () => {
+    const maxResults = Number.parseInt(searchMax, 10)
+    const timeoutSeconds = Number.parseFloat(searchTimeout)
+    const baseUrl = searchBaseUrl.trim()
+    if (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > 10) {
+      setSearchError('检索结果数必须是 1～10 的整数。')
+      setTab('search')
+      return
+    }
+    if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 60) {
+      setSearchError('检索超时必须是 1～60 秒。')
+      setTab('search')
+      return
+    }
+    if (baseUrl && !/^https?:\/\/[^\s]+$/i.test(baseUrl)) {
+      setSearchError('自定义端点必须为空，或以 http:// / https:// 开头的地址。')
+      setTab('search')
+      return
+    }
+    setSearchError('')
     const token = apiToken.trim()
     writeApiToken(token)
     setBusy(true)
@@ -323,6 +356,10 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
       top_p: topP === '' ? undefined : numOrNull(topP, 0, 1),
       presence_penalty: presence === '' ? undefined : numOrNull(presence, -2, 2),
       frequency_penalty: frequency === '' ? undefined : numOrNull(frequency, -2, 2),
+      search_engine: searchEngine,
+      search_max_results: maxResults,
+      search_timeout_seconds: timeoutSeconds,
+      search_base_url: baseUrl,
     }
     const resolvedModel = provider === 'custom' ? customModel.trim() : model
     updateSettings({
@@ -812,6 +849,84 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
                 <p className={C.help}>
                   只有填了才会覆盖世界自带的采样值；温度与最大 token 在「模型」页。
                 </p>
+              </div>
+            </>
+          )}
+
+          {tab === 'search' && (
+            <>
+              <div className={`rounded-xl border p-4 ${C.card}`}>
+                <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#8a857c] mb-2">
+                  联网检索
+                </div>
+                <p className={C.help + ' mt-0 mb-4'}>
+                  所有生成入口（快速生成、世界生成、剧本作者）默认先检索再生成；
+                  这里改的是后端实际使用的搜索引擎与上限，保存后立即生效，重启后仍保留。
+                </p>
+
+                <label className="block mb-4">
+                  <span className={C.label}>搜索方式</span>
+                  <select
+                    value={searchEngine}
+                    onChange={(e) => setSearchEngine(e.target.value)}
+                    data-testid="settings-search-engine"
+                    className={C.input}
+                  >
+                    <option value="auto">自动（DuckDuckGo → Bing）</option>
+                    <option value="duckduckgo">DuckDuckGo</option>
+                    <option value="bing">Bing</option>
+                    <option value="custom">自定义 SearxNG / 兼容端点</option>
+                  </select>
+                </label>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <label>
+                    <span className={C.label}>结果数（1～10）</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="10"
+                      step="1"
+                      value={searchMax}
+                      onChange={(e) => setSearchMax(e.target.value)}
+                      data-testid="settings-search-max"
+                      className={C.input}
+                    />
+                  </label>
+                  <label>
+                    <span className={C.label}>超时秒数（1～60）</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="60"
+                      step="0.5"
+                      value={searchTimeout}
+                      onChange={(e) => setSearchTimeout(e.target.value)}
+                      data-testid="settings-search-timeout"
+                      className={C.input}
+                    />
+                  </label>
+                </div>
+
+                <label className="block mt-4">
+                  <span className={C.label}>自定义端点（可选）</span>
+                  <input
+                    type="url"
+                    value={searchBaseUrl}
+                    onChange={(e) => setSearchBaseUrl(e.target.value)}
+                    maxLength={500}
+                    placeholder="https://searxng.example.com"
+                    data-testid="settings-search-base-url"
+                    className={C.input}
+                  />
+                </label>
+                <p className={C.help}>
+                  留空则使用后端 .env / 内置默认。选择「自定义」时必须填写可访问的 http(s) 地址。
+                  检索为空或失败时，生成仍按你的原提示继续，并可在结果旁补充关键词重试。
+                </p>
+                {searchError && (
+                  <p className="text-[11px] text-rose-600 mt-3" data-testid="settings-search-error">{searchError}</p>
+                )}
               </div>
             </>
           )}

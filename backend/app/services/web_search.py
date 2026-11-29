@@ -11,8 +11,13 @@ rate-limits or serves a challenge page on its own schedule, which is the whole
 reason for a chain: one engine answering 202 costs a few hundred milliseconds,
 not the feature.
 
-Every failure returns an empty list. Search is an enhancement, never a
-dependency, so authoring keeps working offline.
+Search is an enhancement, never a dependency: a failed lookup never blocks
+authoring. It still has to be honest about that failure, so callers can tell
+"nothing relevant was found" apart from "the network is down" and offer the
+author a better keyword instead of silently pretending the draft was grounded.
+run_search() returns a SearchOutcome carrying that state; the older
+web_search() helper stays as a thin list-only wrapper for callers that do not
+care.
 """
 from __future__ import annotations
 
@@ -20,8 +25,9 @@ import asyncio
 import logging
 import os
 import re
+from dataclasses import dataclass, field
 from html import unescape
-from typing import Dict, List
+from typing import Any, Dict, List
 from urllib.parse import parse_qs, unquote, urlparse
 
 import httpx
@@ -29,6 +35,110 @@ import httpx
 from app.config import settings
 
 logger = logging.getLogger(__name__)
+
+#: Selectable search backends. "auto" walks the keyless chain (or a configured
+#: custom endpoint when one is set); the named values pin one family so a
+#: self-hosted SearxNG or a preferred engine is not overridden by fallback.
+SEARCH_ENGINES = ("auto", "duckduckgo", "bing", "custom")
+
+#: The settings keys the preferences UI may write. Kept here so validation and
+#: lookup cannot drift apart.
+SEARCH_PREF_KEYS = (
+    "search_engine",
+    "search_max_results",
+    "search_timeout_seconds",
+    "search_base_url",
+)
+
+
+@dataclass(frozen=True)
+class SearchConfig:
+    """The effective search settings for one call."""
+
+    engine: str = "auto"
+    max_results: int = 5
+    timeout_seconds: float = 8.0
+    base_url: str = ""
+
+
+@dataclass
+class SearchOutcome:
+    """What happened during one lookup, including why it came back empty.
+
+    status is one of ok (hits found), empty (engines answered but nothing
+    usable was parsed), error (nothing answered), or skipped (search was turned
+    off for this operation).
+    """
+
+    requested: bool = False
+    status: str = "skipped"
+    engine: str = ""
+    query: str = ""
+    count: int = 0
+    message: str = ""
+    error: str = ""
+    results: List[Dict[str, str]] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return self.status == "ok"
+
+    def as_dict(self) -> Dict[str, Any]:
+        """The metadata the API returns; the hits travel separately."""
+        return {
+            "requested": self.requested,
+            "status": self.status,
+            "engine": self.engine,
+            "query": self.query,
+            "count": self.count,
+            "message": self.message,
+            "error": self.error,
+        }
+
+
+def _prefs_values() -> Dict[str, Any]:
+    """Read saved search preferences; an unreadable store falls back to env."""
+    try:
+        from app.db.prefs_store import get_prefs_store
+
+        store = get_prefs_store()
+        try:
+            return store.all()
+        finally:
+            store.close()
+    except Exception:  # noqa: BLE001 - search must work before prefs exist
+        logger.info("could not read search preferences; using environment defaults")
+        return {}
+
+
+def resolve_search_config() -> SearchConfig:
+    """Preferences first, environment second, built-in defaults last.
+
+    Reading on every call (not caching at import) is deliberate: the settings
+    panel promises the next generation uses the new values without a restart.
+    """
+    prefs = _prefs_values()
+    engine = str(prefs.get("search_engine") or "auto").strip().lower()
+    if engine not in SEARCH_ENGINES:
+        engine = "auto"
+
+    def _number(key: str, fallback: float, low: float, high: float) -> float:
+        raw = prefs.get(key)
+        try:
+            value = float(raw) if raw is not None else float(fallback)
+        except (TypeError, ValueError):
+            value = float(fallback)
+        return max(low, min(high, value))
+
+    max_results = int(_number("search_max_results", settings.search_max_results, 1, 10))
+    timeout = _number("search_timeout_seconds", settings.search_timeout_seconds, 1.0, 60.0)
+    base_url = str(prefs.get("search_base_url") or "").strip() or (settings.search_base_url or "").strip()
+    return SearchConfig(
+        engine=engine,
+        max_results=max_results,
+        timeout_seconds=timeout,
+        base_url=base_url,
+    )
 
 _USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -179,59 +289,145 @@ async def _fetch(
     return await client.get(url, headers=headers)
 
 
-async def _one_engine(query: str, cap: int) -> List[Dict[str, str]]:
-    """Ask each keyless engine in turn until one returns parsable hits."""
-    base = (settings.search_base_url or "").strip()
-    engines = []
-    if base:
-        # An explicit endpoint is the operator's choice: use it alone (SearxNG
-        # and friends already aggregate), and parse it as DuckDuckGo HTML.
-        engines.append(("custom", "POST", base, parse_results))
-    else:
-        engines = [
-            ("duckduckgo-html", "POST", "https://html.duckduckgo.com/html/", parse_results),
-            ("duckduckgo-lite", "GET", "https://lite.duckduckgo.com/lite/?q={q}", parse_results),
-            ("bing", "GET", "https://www.bing.com/search?q={q}&setlang=en-US&cc=US", parse_bing),
-        ]
+def _engine_chain(config: SearchConfig) -> list[tuple[str, str, str, Any]]:
+    """The engines one search may try, in order, for the chosen mode."""
+    base = (config.base_url or "").strip()
+    custom = ("custom", "POST", base, parse_results)
+    duck = [
+        ("duckduckgo-html", "POST", "https://html.duckduckgo.com/html/", parse_results),
+        ("duckduckgo-lite", "GET", "https://lite.duckduckgo.com/lite/?q={q}", parse_results),
+    ]
+    bing = [("bing", "GET", "https://www.bing.com/search?q={q}&setlang=en-US&cc=US", parse_bing)]
+    if config.engine == "custom":
+        return [custom] if base else []
+    if config.engine == "duckduckgo":
+        return duck
+    if config.engine == "bing":
+        return bing
+    # auto: an explicit endpoint is the operator's choice and is used alone
+    # (SearxNG and friends already aggregate); otherwise walk the keyless chain.
+    return [custom] if base else duck + bing
 
-    async with httpx.AsyncClient(timeout=settings.search_timeout_seconds, follow_redirects=True) as client:
+
+async def _run_engine_chain(
+    query: str, cap: int, config: SearchConfig
+) -> tuple[List[Dict[str, str]], str, List[str], bool]:
+    """Try the configured engines; report hits, engine, errors and whether any answered."""
+    engines = _engine_chain(config)
+    errors: List[str] = []
+    answered = False
+    if not engines:
+        return [], "", ["custom search endpoint is not configured"], False
+    async with httpx.AsyncClient(
+        timeout=config.timeout_seconds, follow_redirects=True
+    ) as client:
         for name, method, url, parser in engines:
             target = url.format(q=query)
             try:
                 response = await _fetch(client, method, target, {"q": query, "kl": "wt-wt"})
             except Exception as exc:  # noqa: BLE001 - fall through to the next engine
                 logger.info("web search engine %s failed for %r: %s", name, query, exc)
+                errors.append(f"{name}: {exc}")
                 continue
+            answered = True
             if response.status_code >= 400:
                 logger.info("web search engine %s returned HTTP %s", name, response.status_code)
+                errors.append(f"{name}: HTTP {response.status_code}")
                 continue
             hits = parser(response.text, cap)
             if hits:
-                return hits
+                return hits, name, errors, answered
             logger.info("web search engine %s returned no parsable results", name)
-    return []
+    return [], "", errors, answered
+
+
+async def run_search(
+    query: str,
+    *,
+    enabled: bool = True,
+    limit: int | None = None,
+    config: SearchConfig | None = None,
+) -> SearchOutcome:
+    """Search the web and describe the outcome instead of only returning hits.
+
+    Search never raises: offline, a blocked engine or a timeout becomes an
+    outcome the UI can explain and offer a retry for. The author's brief is
+    still sent to the model either way.
+    """
+    query = " ".join((query or "").split())[:200]
+    config = config or resolve_search_config()
+    if not enabled:
+        return SearchOutcome(
+            requested=False,
+            status="skipped",
+            query=query,
+            message="本次已关闭联网检索，按原提示生成。",
+        )
+    if not query:
+        return SearchOutcome(
+            requested=True,
+            status="empty",
+            query="",
+            message="没有可用的检索词，已按你的原提示生成。可以补充关键词后重试。",
+        )
+    if config.engine == "custom" and not config.base_url.strip():
+        return SearchOutcome(
+            requested=True,
+            status="error",
+            query=query,
+            error="custom search endpoint is not configured",
+            message="未配置自定义搜索端点，已按你的原提示生成。可以在设置里填写搜索地址后重试。",
+        )
+
+    cap = max(1, min(limit or config.max_results, 10))
+    saved = _clean_proxy_env()
+    try:
+        hits, engine, errors, answered = await _run_engine_chain(query, cap, config)
+        if not hits:
+            # Every engine refusing at once is usually a burst limit, not a dead
+            # network: one spaced retry is cheap and often succeeds.
+            await asyncio.sleep(1.5)
+            hits, engine, errors, answered = await _run_engine_chain(query, cap, config)
+    except Exception as exc:  # noqa: BLE001 - search must never break authoring
+        logger.info("web search failed for %r: %s", query, exc)
+        hits, engine, errors, answered = [], "", [str(exc)], False
+    finally:
+        _restore_proxy_env(saved)
+
+    if hits:
+        return SearchOutcome(
+            requested=True,
+            status="ok",
+            engine=engine,
+            query=query,
+            count=len(hits),
+            message=f"已参考 {len(hits)} 条检索结果。",
+            results=hits,
+        )
+    if answered:
+        return SearchOutcome(
+            requested=True,
+            status="empty",
+            query=query,
+            count=0,
+            message="本次未检索到可用资料，已按你的原提示生成。可以补充更具体的关键词后重试。",
+            error="; ".join(errors[-3:])[:300],
+        )
+    error = "; ".join(errors[-3:])[:300] or "no engine answered"
+    return SearchOutcome(
+        requested=True,
+        status="error",
+        query=query,
+        count=0,
+        error=error,
+        message="联网检索失败，已按你的原提示生成。可以补充关键词后重试，或在设置中更换搜索方式。",
+    )
 
 
 async def web_search(query: str, *, limit: int | None = None) -> List[Dict[str, str]]:
-    """Search the web; empty list on any failure (offline, blocked, timeout)."""
-    query = " ".join((query or "").split())
-    if not query:
-        return []
-    cap = max(1, min(limit or settings.search_max_results, 10))
-    saved = _clean_proxy_env()
-    try:
-        hits = await _one_engine(query, cap)
-        if hits:
-            return hits
-        # Every engine refusing at once is usually a burst limit, not a dead
-        # network: one spaced retry is cheap and often succeeds.
-        await asyncio.sleep(1.5)
-        return await _one_engine(query, cap)
-    except Exception as exc:  # noqa: BLE001 - search must never break authoring
-        logger.info("web search failed for %r: %s", query, exc)
-        return []
-    finally:
-        _restore_proxy_env(saved)
+    """List-only compatibility wrapper around run_search()."""
+    outcome = await run_search(query, enabled=True, limit=limit)
+    return outcome.results
 
 
 #: Wrapper put around search results before they reach a prompt.

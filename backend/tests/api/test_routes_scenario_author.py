@@ -32,7 +32,15 @@ def test_author_reports_a_draft_without_saving_when_asked(client, monkeypatch):
     def fake_router_for(preset=None):
         return object()
 
-    async def fake_author(router, prompt, world_id, scenario_id, language="中文", location_count=6):
+    async def fake_author(
+        router,
+        prompt,
+        world_id,
+        scenario_id,
+        language="中文",
+        location_count=6,
+        search_notes="",
+    ):
         seen["scenario_id"] = scenario_id
         return {"world": None, "knowledge": [], "storyline": None, "warnings": ["只有一句梗概"]}
 
@@ -46,7 +54,7 @@ def test_author_reports_a_draft_without_saving_when_asked(client, monkeypatch):
 
     res = client.post(
         "/api/v1/scenarios/author",
-        json={"prompt": "雾港", "save": False},
+        json={"prompt": "雾港", "save": False, "search": False},
     )
     assert res.status_code == 200, res.text
     body = res.json()
@@ -70,6 +78,8 @@ def test_author_rejects_a_draft_that_produced_nothing(client, monkeypatch):
         raise ai_generator.GenerationError("模型返回的剧本没有任何可用部分")
 
     monkeypatch.setattr(scenario_author, "author_scenario", boom)
-    res = client.post("/api/v1/scenarios/author", json={"prompt": "雾港"})
+    res = client.post(
+        "/api/v1/scenarios/author", json={"prompt": "雾港", "search": False}
+    )
     assert res.status_code == 502
     assert "没有任何可用部分" in res.json()["detail"]

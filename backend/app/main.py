@@ -460,12 +460,23 @@ def _prefs_snapshot() -> dict:
     user just changed on this machine.
     """
     from app.db.prefs_store import get_prefs_store
+    from app.services.web_search import resolve_search_config
 
     store = get_prefs_store()
     try:
-        return {"prefs": store.all(), "updated_at": store.latest_updated_at()}
+        snapshot = {"prefs": store.all(), "updated_at": store.latest_updated_at()}
     finally:
         store.close()
+    # The settings panel shows the *effective* search settings, including the
+    # ones still coming from the environment, not just what was saved here.
+    config = resolve_search_config()
+    snapshot["search"] = {
+        "engine": config.engine,
+        "max_results": config.max_results,
+        "timeout_seconds": config.timeout_seconds,
+        "base_url": config.base_url,
+    }
+    return snapshot
 
 
 def _restore_route_from_prefs() -> None:

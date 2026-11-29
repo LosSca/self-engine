@@ -24,7 +24,11 @@ from app.engines.opening_generator import (
     synthesize_sample_answers,
 )
 from app.services.scenario_service import ScenarioService
-from app.services.draft_generator import DRAFT_KINDS, expand_draft, generate_draft
+from app.services.draft_generator import (
+    DRAFT_KINDS,
+    expand_draft_outcome,
+    generate_draft_outcome,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +104,10 @@ class DraftRequest(BaseModel):
     context: str = Field(default="", max_length=8000)
     language: str = Field(default="zh", max_length=10)
     #: Ground the draft in a web lookup of the topic (real people, myths, worlds).
-    search: bool = False
+    #: On by default: the UI offers a per-operation switch to turn it off.
+    search: bool = True
+    #: Optional better keywords when a first lookup found nothing.
+    search_query: str = Field(default="", max_length=200)
 
 
 class ExpandRequest(BaseModel):
@@ -110,7 +117,8 @@ class ExpandRequest(BaseModel):
     text: str = Field(..., max_length=8000)
     topic: str = Field(default="", max_length=200)
     language: str = Field(default="zh", max_length=10)
-    search: bool = False
+    search: bool = True
+    search_query: str = Field(default="", max_length=200)
 
 
 class SearchRequest(BaseModel):
@@ -255,14 +263,15 @@ async def draft_text(req: DraftRequest):
     """
     if req.kind not in DRAFT_KINDS:
         raise HTTPException(status_code=400, detail=f"unsupported kind: {req.kind}")
-    text, provider = await generate_draft(
+    outcome = await generate_draft_outcome(
         req.kind,
         topic=req.topic,
         context=req.context,
         language=req.language,
         search=req.search,
+        search_query=req.search_query,
     )
-    return {"text": text, "provider": provider}
+    return outcome.as_dict()
 
 
 @router.post("/draft/expand")
@@ -270,14 +279,15 @@ async def expand_text(req: ExpandRequest):
     """Continue an existing draft; the UI appends the answer to the field."""
     if req.kind not in DRAFT_KINDS:
         raise HTTPException(status_code=400, detail=f"unsupported kind: {req.kind}")
-    text, provider = await expand_draft(
+    outcome = await expand_draft_outcome(
         req.kind,
         text=req.text,
         topic=req.topic,
         language=req.language,
         search=req.search,
+        search_query=req.search_query,
     )
-    return {"text": text, "provider": provider}
+    return outcome.as_dict()
 
 
 @router.post("/draft/search")
@@ -287,10 +297,14 @@ async def draft_search(req: SearchRequest):
     Separate from /draft so the UI can show what the model is about to read and
     let the author keep or drop the lookup before spending a generation.
     """
-    from app.services.web_search import web_search
+    from app.services.web_search import run_search
 
-    hits = await web_search(req.query, limit=req.limit)
-    return {"results": hits, "count": len(hits)}
+    outcome = await run_search(req.query, enabled=True, limit=req.limit)
+    return {
+        "results": outcome.results,
+        "count": outcome.count,
+        "search": outcome.as_dict(),
+    }
 
 
 @router.post("/preview-opening")
