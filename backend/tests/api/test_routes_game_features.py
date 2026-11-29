@@ -136,7 +136,9 @@ def test_timeskip_logs_world_changes_in_journal(client, monkeypatch):
 
 
 def test_graph_search_falls_back_to_world_graph(client, monkeypatch):
-    from app.api import routes_game
+    # The graph panels live in routes_game_read, so patch the module whose
+    # globals the handler resolves at call time.
+    from app.api import routes_game_read
 
     class DummyGraphiti:
         async def search(self, campaign_id, query):  # pragma: no cover - simple test stub
@@ -165,8 +167,8 @@ def test_graph_search_falls_back_to_world_graph(client, monkeypatch):
         async def get_all_relationships(self):
             return [{"source_id": "n1", "target_id": "n2", "rel_type": "LEADS", "strength": 1.0}]
 
-    monkeypatch.setattr(routes_game, "_get_graphiti_engine", lambda: DummyGraphiti())
-    monkeypatch.setattr(routes_game, "_get_graph_engine", lambda campaign_id: DummyGraph())
+    monkeypatch.setattr(routes_game_read, "_get_graphiti_engine", lambda: DummyGraphiti())
+    monkeypatch.setattr(routes_game_read, "_get_graph_engine", lambda campaign_id: DummyGraph())
 
     r = client.get("/api/game/camp-search/graph-search?q=Seraphine")
     assert r.status_code == 200

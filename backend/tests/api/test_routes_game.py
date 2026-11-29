@@ -122,7 +122,9 @@ def test_action_without_a_bindable_world_is_reported_not_silently_downgraded(cli
     judged by two different fact models depending on whether a world happened to
     be bound. The endpoint now says so, and offers `compat_mode` explicitly.
     """
-    with patch("app.api.routes_game._unified_service") as unified:
+    # The streamed turn lives in routes_game_stream now, so patch the binding
+    # that handler reads rather than the facade re-export.
+    with patch("app.api.routes_game_stream._unified_service") as unified:
         from app.api.routes_game import RulesLaneUnavailable
 
         unified.side_effect = RulesLaneUnavailable("no world for this campaign")

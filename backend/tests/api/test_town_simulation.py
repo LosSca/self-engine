@@ -312,15 +312,13 @@ def _service(client):
 
 def test_the_panel_shows_what_the_town_is_doing(client):
     """The NPC mind panel used to be empty in this lane: nobody wrote minds."""
-    from app.api import routes_game
-
-    # The legacy panel reads the process-wide event store, which is bound to
-    # whatever EVENT_DB_PATH existed when the API first imported. Point it at
-    # this test's own database so the assertion is about the panel, not about
-    # which file happened to import first.
+    # The panel rebuilds minds through routes_game_common, the module that now
+    # owns the process-wide event store, so point that binding at this test's
+    # own database instead of whichever file happened to import first.
+    from app.api import routes_game_common
     from app.db.event_store import EventStore
 
-    routes_game._event_store = EventStore(os.environ["EVENT_DB_PATH"])
+    routes_game_common._event_store = EventStore(os.environ["EVENT_DB_PATH"])
     _bind(client)
     assert client.get("/api/game/camp-town/npc-minds").json() == []
 

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Regression guard for the desktop API-base bug: the page is served from
 // tauri://localhost, so any absolute "/api..." request reaches the shell.
-// api.js must derive every API root from BASE (which the shell injects), and no
-// other module may fetch a literal "/api" path.
+// api/client.js must derive every API root from BASE (which the shell injects),
+// api.js is a re-export-only compatibility entry, and no other module may fetch
+// a literal "/api" path.
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
@@ -21,11 +22,20 @@ function check(path) {
   const text = readFileSync(path, "utf8");
   const rel = relative(SRC, path).replaceAll("\\", "/");
   if (rel === "api.js") {
-    if (!/const V1 = `\$\{BASE\}\/v1`/.test(text)) {
-      failures.push("api.js: V1 must be derived from BASE");
+    if (!/export\s*\{\s*BASE\s*\}\s*from\s*['"]\.\/api\/client\.js['"]/.test(text)) {
+      failures.push("api.js: must re-export BASE from ./api/client.js");
     }
-    if (!/const ENGINE_V1 = V1/.test(text)) {
-      failures.push("api.js: ENGINE_V1 must be derived from V1/BASE");
+    if (/\bfetch\s*\(/.test(text)) {
+      failures.push("api.js: must only re-export domain modules, not implement requests");
+    }
+    return;
+  }
+  if (rel === "api/client.js") {
+    if (!/export const V1 = `\$\{BASE\}\/v1`/.test(text)) {
+      failures.push("api/client.js: V1 must be derived from BASE");
+    }
+    if (!/export const ENGINE_V1 = V1/.test(text)) {
+      failures.push("api/client.js: ENGINE_V1 must be derived from V1/BASE");
     }
     return;
   }
