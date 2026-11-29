@@ -9,12 +9,26 @@ import { Settings, X, Save } from 'lucide-react'
 import { applyTheme, currentTheme } from '../lib/theme'
 import { readApiToken, writeApiToken } from '../main.jsx'
 import { C, PROVIDERS, NAV_ITEMS, numOrNull } from './settings/constants.js'
+import { parseBoundedNumber } from './settings/validation.js'
 import SettingsNav from './settings/SettingsNav.jsx'
 import GeneralPage from './settings/pages/GeneralPage.jsx'
 import ApiPage from './settings/pages/ApiPage.jsx'
 import SearchPage from './settings/pages/SearchPage.jsx'
 import NarrativePage from './settings/pages/NarrativePage.jsx'
 import WritingPage from './settings/pages/WritingPage.jsx'
+
+// 选项参数的默认值与后端 _suggestion_settings 保持一致：留空保存时写回
+// 默认值，用户清空输入就等同于恢复默认，不会留下一个删不掉的旧数字。
+const EMPTY_SUGGESTIONS = {
+  count: '',
+  temperature: '',
+  maxTokens: '',
+  timeout: '',
+  extraRules: '',
+  allowSpeech: true,
+  allowInvestigate: true,
+  useStory: true,
+}
 
 /**
  * 设置面板。两个用途共用一个组件：
@@ -54,6 +68,10 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
   const [topP, setTopP] = useState('')
   const [presence, setPresence] = useState('')
   const [frequency, setFrequency] = useState('')
+  // 可点选项：条数/温度/输出上限/超时/额外要求 + 三个类型开关。
+  const [suggestions, setSuggestions] = useState(EMPTY_SUGGESTIONS)
+  const [extraRules, setExtraRules] = useState('')
+  const [narrativeError, setNarrativeError] = useState('')
   // 联网检索：四个值都存在后端 prefs，下次启动仍生效；默认值由后端给。
   const [searchEngine, setSearchEngine] = useState('auto')
   const [searchMax, setSearchMax] = useState('5')
@@ -78,6 +96,10 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
   // 配置不了。入口属于界面，可用性由下面的提示语负责。
   const availableProviders = PROVIDERS
   const currentProviderModels = PROVIDERS.find((p) => p.id === provider)?.models || []
+
+  const updateSuggestion = (key, value) => {
+    setSuggestions((prev) => ({ ...prev, [key]: value }))
+  }
 
   const handleProviderChange = (newProvider) => {
     setProvider(newProvider)
@@ -136,6 +158,18 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
         if (prefs.top_p != null) setTopP(String(prefs.top_p))
         if (prefs.presence_penalty != null) setPresence(String(prefs.presence_penalty))
         if (prefs.frequency_penalty != null) setFrequency(String(prefs.frequency_penalty))
+        setSuggestions({
+          ...EMPTY_SUGGESTIONS,
+          count: prefs.suggestions_count != null ? String(prefs.suggestions_count) : '',
+          temperature: prefs.suggestions_temperature != null ? String(prefs.suggestions_temperature) : '',
+          maxTokens: prefs.suggestions_max_tokens != null ? String(prefs.suggestions_max_tokens) : '',
+          timeout: prefs.suggestions_timeout != null ? String(prefs.suggestions_timeout) : '',
+          extraRules: typeof prefs.suggestions_extra_rules === 'string' ? prefs.suggestions_extra_rules : '',
+          allowSpeech: prefs.suggestions_allow_speech !== false,
+          allowInvestigate: prefs.suggestions_allow_investigate !== false,
+          useStory: prefs.suggestions_use_story !== false,
+        })
+        if (typeof prefs.narrator_extra_rules === 'string') setExtraRules(prefs.narrator_extra_rules)
         // 展示后端解析后的有效值（含 .env 里的旧配置），而不是只看 prefs 里
         // 有没有写过：没写过的用户也应该看到当前真正会用的引擎与端点。
         const search = data?.search || {}
@@ -242,6 +276,7 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
   }
 
   const handleSave = async () => {
+    setNarrativeError('')
     const maxResults = Number.parseInt(searchMax, 10)
     const timeoutSeconds = Number.parseFloat(searchTimeout)
     const baseUrl = searchBaseUrl.trim()
@@ -265,6 +300,31 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
     }
     setSearchError('')
     setSearchErrorField('')
+    // 选项参数：空串保存默认值，非法值停在本页并指出具体字段。
+    const parsedCount = parseBoundedNumber(suggestions.count, { min: 2, max: 5, integer: true, fallback: 3 })
+    if (!parsedCount.ok) {
+      setNarrativeError(`选项条数${parsedCount.error}。`)
+      setActiveItem('narrative')
+      return
+    }
+    const parsedSuggestionTemperature = parseBoundedNumber(suggestions.temperature, { min: 0, max: 2, fallback: 0.8 })
+    if (!parsedSuggestionTemperature.ok) {
+      setNarrativeError(`选项温度${parsedSuggestionTemperature.error}。`)
+      setActiveItem('narrative')
+      return
+    }
+    const parsedSuggestionTokens = parseBoundedNumber(suggestions.maxTokens, { min: 60, max: 2000, integer: true, fallback: 400 })
+    if (!parsedSuggestionTokens.ok) {
+      setNarrativeError(`选项最大输出${parsedSuggestionTokens.error}。`)
+      setActiveItem('narrative')
+      return
+    }
+    const parsedSuggestionTimeout = parseBoundedNumber(suggestions.timeout, { min: 2, max: 120, fallback: 12 })
+    if (!parsedSuggestionTimeout.ok) {
+      setNarrativeError(`选项超时${parsedSuggestionTimeout.error}。`)
+      setActiveItem('narrative')
+      return
+    }
     const token = apiToken.trim()
     writeApiToken(token)
     setBusy(true)
@@ -285,12 +345,21 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
       narrator_style: narrStyle,
       narrator_perspective: narrPerspective,
       narrator_length: narrLength,
-      narrator_language_hint: narrHint,
+      narrator_language_hint: narrHint.slice(0, 40),
+      narrator_extra_rules: extraRules.slice(0, 4000),
       narrator_show_rules: showRules,
       narrator_allow_ooc: allowOoc,
       top_p: topP === '' ? undefined : numOrNull(topP, 0, 1),
       presence_penalty: presence === '' ? undefined : numOrNull(presence, -2, 2),
       frequency_penalty: frequency === '' ? undefined : numOrNull(frequency, -2, 2),
+      suggestions_count: parsedCount.value,
+      suggestions_temperature: parsedSuggestionTemperature.value,
+      suggestions_max_tokens: parsedSuggestionTokens.value,
+      suggestions_timeout: parsedSuggestionTimeout.value,
+      suggestions_extra_rules: suggestions.extraRules.slice(0, 600),
+      suggestions_allow_speech: suggestions.allowSpeech,
+      suggestions_allow_investigate: suggestions.allowInvestigate,
+      suggestions_use_story: suggestions.useStory,
       search_engine: searchEngine,
       search_max_results: maxResults,
       search_timeout_seconds: timeoutSeconds,
@@ -444,6 +513,9 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
             setPresence={setPresence}
             frequency={frequency}
             setFrequency={setFrequency}
+            suggestions={suggestions}
+            onSuggestionsChange={updateSuggestion}
+            error={narrativeError}
           />
         )
       case 'writing':
@@ -455,6 +527,8 @@ export default function SettingsPanel({ onClose, activeScenarioId }) {
             worldDirective={worldDirective}
             setWorldDirective={setWorldDirective}
             directiveNotice={directiveNotice}
+            extraRules={extraRules}
+            setExtraRules={setExtraRules}
           />
         )
       default:

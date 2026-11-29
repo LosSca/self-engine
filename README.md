@@ -40,7 +40,7 @@
   情景与作者工具 `/api/scenarios` 13 条，记忆 `/api/memory` 7 条，角色库 `/api/characters` 6 条，
   供应商 `/api/providers` 3 条，意图学习表 `/api/intent` 2 条，健康检查 2 条，
   全局设置 `/api/settings`、偏好 `/api/prefs`、战役角色 `/api/campaigns` 各 1 条
-- 代码：后端 120 个 Python 模块、170 个测试文件；前端 31 个组件、20 个 node:test 用例，页面与游戏内 13 个工具面板都按需懒加载
+- 代码：后端 120 个 Python 模块、170 个测试文件；前端 31 个组件、25 个 node:test 用例，页面与游戏内 13 个工具面板都按需懒加载
 - 模型：**不配置任何密钥也能完整游玩**——确定性叙事器按世界语言产出文本
 
 ### 一句话能做的事
@@ -608,7 +608,9 @@ NEO4J_PASSWORD=
 **大部分设置在界面里就能改**：设置面板改完的值存进服务端的 `user_prefs` 表
 （`GET/POST /api/prefs`），换浏览器或换设备仍然生效。设置面板按大类分为通用、API 配置、
 联网搜索、叙事、写作五个入口；其中「联网搜索」控制联网生成的引擎（自动 / DuckDuckGo / Bing /
-自定义）、结果数、超时与自定义端点，保存后下一次生成立即使用，重启后保留。**API 访问令牌不在其中**——
+自定义）、结果数、超时与自定义端点，保存后下一次生成立即使用，重启后保留。叙事页除风格、视角、
+长度、语言提示、额外规则、跳出角色与采样参数外，还可调选项生成的条数、温度、Token 上限、超时、
+额外要求与三个候选开关；写作页可写全局指令、世界指令与额外写作要求。**API 访问令牌不在其中**——
 它只留在当前标签页的 `sessionStorage`，关掉标签页即失效。
 
 ### 运行
@@ -996,8 +998,8 @@ cd frontend && npx eslint src && npm run build
 > `TEMP` / `TMP` 必须设置：pytest 默认临时目录在部分 Windows 环境下不可写；
 > `-p no:cacheprovider` 同理，避免 `.pytest_cache` 写入失败。
 
-- 最近一次全量：**2198 passed / 8 skipped**、10 条 warning（skip 为未启动 Neo4j 的图谱测试），本机跑完 **75.21 秒**（随并行任务浮动）。
-  前端模块 **3042** 个，构建约 **2.6 秒**；eslint **0 error**（13 条既有的 `react-hooks/exhaustive-deps` 警告），`npm test` **20 passed**。
+- 最近一次全量：**2201 passed / 8 skipped**、10 条 warning（skip 为未启动 Neo4j 的图谱测试），本机跑完 **70.61 秒**（随并行任务浮动）。
+  前端模块 **3045** 个，构建约 **2.6 秒**；eslint **0 error**（13 条既有的 `react-hooks/exhaustive-deps` 警告），`npm test` **25 passed**。
   游戏内面板全部懒加载，`GameCanvas` 首包由 114.75 kB 降到 39.55 kB（gzip 31.75 → 14.14）。
   `.github/workflows/` 里三条 CI（backend 三腿 pytest、frontend lint+build+unit tests、desktop 构建）守住这些数字；
   后端矩阵覆盖 Python 3.11/3.13 与 Windows runner，锁定依赖腿用 `backend/requirements.lock` 复现。

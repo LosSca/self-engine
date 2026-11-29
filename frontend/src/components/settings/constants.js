@@ -46,17 +46,17 @@ export const NAV_ITEMS = [
   {
     id: 'narrative',
     label: '叙事',
-    description: '叙事风格、人称、篇幅、提示词开关与采样参数。',
+    description: '叙事风格、人称、篇幅、提示词开关、采样参数与可点选项。',
     sections: [
       'narrative-style', 'narrative-perspective', 'narrative-length', 'narrative-hint',
-      'narrative-rules', 'narrative-ooc', 'narrative-sampling',
+      'narrative-rules', 'narrative-ooc', 'narrative-sampling', 'suggestion-settings',
     ],
   },
   {
     id: 'writing',
     label: '写作',
-    description: '对所有世界生效的全局写作指令，以及当前世界的专属指令。',
-    sections: ['writing-global', 'writing-world'],
+    description: '对所有世界生效的全局写作指令、当前世界的专属指令，以及额外写作要求。',
+    sections: ['writing-global', 'writing-world', 'writing-extra-rules'],
   },
 ]
 

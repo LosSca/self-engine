@@ -6,6 +6,7 @@ import NarrativeHintSection from '../narrative/NarrativeHintSection.jsx'
 import NarrativeRulesSection from '../narrative/NarrativeRulesSection.jsx'
 import NarrativeOocSection from '../narrative/NarrativeOocSection.jsx'
 import NarrativeSamplingSection from '../narrative/NarrativeSamplingSection.jsx'
+import SuggestionSettingsSection from '../narrative/SuggestionSettingsSection.jsx'
 
 export default function NarrativePage({
   narrStyle, setNarrStyle,
@@ -17,13 +18,18 @@ export default function NarrativePage({
   topP, setTopP,
   presence, setPresence,
   frequency, setFrequency,
+  suggestions, onSuggestionsChange,
+  error,
 }) {
   return (
     <div className="space-y-7">
       <PageHeader
         title="叙事"
-        description="叙事风格、人称、篇幅、提示词开关与采样参数。空选项表示跟随当前世界。"
+        description="叙事风格、人称、篇幅、提示词开关、采样参数与可点选项。空选项表示跟随当前世界。"
       />
+      {error && (
+        <p data-testid="narrative-error" className="text-sm text-rose-700">{error}</p>
+      )}
       <NarrativeStyleSection narrStyle={narrStyle} setNarrStyle={setNarrStyle} />
       <div className="grid gap-6 sm:grid-cols-2">
         <NarrativePerspectiveSection
@@ -42,6 +48,10 @@ export default function NarrativePage({
         setPresence={setPresence}
         frequency={frequency}
         setFrequency={setFrequency}
+      />
+      <SuggestionSettingsSection
+        suggestions={suggestions}
+        onChange={onSuggestionsChange}
       />
     </div>
   )

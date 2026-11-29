@@ -7,7 +7,7 @@ export default function NarrativeHintSection({ narrHint, setNarrHint }) {
       <input
         type="text"
         value={narrHint}
-        maxLength={200}
+        maxLength={40}
         onChange={(e) => setNarrHint(e.target.value)}
         placeholder="例如：像说书人，句子短促，少用成语"
         className={C.input}
