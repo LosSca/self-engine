@@ -33,6 +33,7 @@ from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 
 from app.db.game_state_store import GameStateStore, StateConflictError
+from app.utils.time import utcnow
 from app.engines.event_engine import (
     Fact,
     apply_effects,
@@ -159,7 +160,7 @@ def narrator_style_notes(prefs: Optional[Dict[str, Any]] = None) -> List[str]:
 
 
 def _now() -> str:
-    return datetime.utcnow().isoformat()
+    return utcnow().isoformat()
 
 
 #: Which authoritative fact an author-asserted call records from the world.

@@ -1,3 +1,4 @@
+from app.utils.time import utcnow
 import logging
 import os
 from datetime import datetime
@@ -463,7 +464,7 @@ def export_scenario(scenario_id: str):
 
     return {
         "version": "1.1",
-        "exported_at": datetime.utcnow().isoformat(),
+        "exported_at": utcnow().isoformat(),
         "scenario": {
             "title": scenario.title,
             "description": scenario.description,

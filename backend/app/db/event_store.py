@@ -1,3 +1,4 @@
+from app.utils.time import utcnow
 import sqlite3
 import json
 import threading
@@ -105,7 +106,7 @@ class EventStore:
                     self._conn.execute(sql)
                 self._conn.execute(
                     "INSERT INTO schema_version VALUES (?, ?)",
-                    (version, datetime.utcnow().isoformat()),
+                    (version, utcnow().isoformat()),
                 )
             self._conn.commit()
 
@@ -127,7 +128,7 @@ class EventStore:
             narrative_time_delta=narrative_time_delta,
             location=location,
             entities=entities,
-            created_at=datetime.utcnow().isoformat(),
+            created_at=utcnow().isoformat(),
             witnessed_by=list(witnessed_by or []),
         )
         with self._lock:

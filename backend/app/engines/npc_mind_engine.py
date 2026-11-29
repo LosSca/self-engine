@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+from app.utils.time import utcnow
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -27,7 +29,7 @@ _DECAY_UNSET = object()
 class NpcThought:
     key: str
     value: str
-    updated_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
+    updated_at: str = field(default_factory=lambda: utcnow().isoformat())
     created_at_turn: int = 0
     decay_after_turns: int | None = None  # None = never expires
 

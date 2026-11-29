@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.utils.time import utcnow
+
 from app.utils.language import language_name
 import re
 from dataclasses import dataclass, field
@@ -242,7 +244,7 @@ class JournalEngine:
             campaign_id=campaign_id,
             category=category,
             summary=summary,
-            created_at=datetime.utcnow().isoformat(),
+            created_at=utcnow().isoformat(),
             witnessed_by=witnesses,
         )
         if campaign_id not in self._journals:

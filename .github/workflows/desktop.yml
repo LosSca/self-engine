@@ -1,0 +1,57 @@
+name: desktop
+
+# The Tauri shell is the only path that produces an installer, and it was never
+# built in CI: a change to the staged frontend, the Rust side or the bundle
+# config could break it unnoticed. Build the binary on both shipping targets;
+# installers are produced only for a tag push, keeping PRs to the compile gate.
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux webview deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install desktop toolchain
+        working-directory: desktop
+        run: npm ci
+
+      - name: Compile the shell
+        working-directory: desktop
+        run: npm run stage && npx tauri build --no-bundle
+
+      - name: Bundle installers
+        if: startsWith(github.ref, 'refs/tags/')
+        working-directory: desktop
+        run: npx tauri build

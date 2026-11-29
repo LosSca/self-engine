@@ -1,3 +1,4 @@
+from app.utils.time import utcnow
 import pytest
 from unittest.mock import AsyncMock
 from app.engines.journal_engine import JournalEngine, JournalEntry, JournalCategory
@@ -57,8 +58,8 @@ async def test_logs_combat_event(engine, mock_llm):
 def test_get_journal_returns_entries(engine):
     from datetime import datetime
     engine._journals["c1"] = [
-        JournalEntry("c1", JournalCategory.DISCOVERY, "Found the hidden cave", datetime.utcnow().isoformat()),
-        JournalEntry("c1", JournalCategory.COMBAT, "Fought the dragon", datetime.utcnow().isoformat()),
+        JournalEntry("c1", JournalCategory.DISCOVERY, "Found the hidden cave", utcnow().isoformat()),
+        JournalEntry("c1", JournalCategory.COMBAT, "Fought the dragon", utcnow().isoformat()),
     ]
     entries = engine.get_journal("c1")
     assert len(entries) == 2
@@ -67,9 +68,9 @@ def test_get_journal_returns_entries(engine):
 def test_get_by_category_filters(engine):
     from datetime import datetime
     engine._journals["c1"] = [
-        JournalEntry("c1", JournalCategory.DISCOVERY, "Found cave", datetime.utcnow().isoformat()),
-        JournalEntry("c1", JournalCategory.COMBAT, "Fought dragon", datetime.utcnow().isoformat()),
-        JournalEntry("c1", JournalCategory.DISCOVERY, "Found map", datetime.utcnow().isoformat()),
+        JournalEntry("c1", JournalCategory.DISCOVERY, "Found cave", utcnow().isoformat()),
+        JournalEntry("c1", JournalCategory.COMBAT, "Fought dragon", utcnow().isoformat()),
+        JournalEntry("c1", JournalCategory.DISCOVERY, "Found map", utcnow().isoformat()),
     ]
     discoveries = engine.get_by_category("c1", JournalCategory.DISCOVERY)
     assert len(discoveries) == 2
@@ -157,7 +158,7 @@ def test_journal_entry_default_witnesses_is_empty():
         campaign_id="c1",
         category=JournalCategory.DISCOVERY,
         summary="Found a cave.",
-        created_at=datetime.utcnow().isoformat(),
+        created_at=utcnow().isoformat(),
     )
     assert entry.witnessed_by == []
 

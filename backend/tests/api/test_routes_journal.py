@@ -1,3 +1,4 @@
+from app.utils.time import utcnow
 import pytest
 from httpx import AsyncClient, ASGITransport
 from app.engines.journal_engine import JournalEntry, JournalCategory
@@ -49,8 +50,8 @@ async def test_get_journal_empty(app):
 @pytest.mark.asyncio
 async def test_journal_with_entries(app, _journal):
     _journal._journals["test-j1"] = [
-        JournalEntry("test-j1", JournalCategory.DISCOVERY, "Found a cave", datetime.utcnow().isoformat()),
-        JournalEntry("test-j1", JournalCategory.COMBAT, "Fought a troll", datetime.utcnow().isoformat()),
+        JournalEntry("test-j1", JournalCategory.DISCOVERY, "Found a cave", utcnow().isoformat()),
+        JournalEntry("test-j1", JournalCategory.COMBAT, "Fought a troll", utcnow().isoformat()),
     ]
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as c:
@@ -66,9 +67,9 @@ async def test_journal_with_entries(app, _journal):
 @pytest.mark.asyncio
 async def test_journal_filter_category(app, _journal):
     _journal._journals["test-j2"] = [
-        JournalEntry("test-j2", JournalCategory.DISCOVERY, "Found cave", datetime.utcnow().isoformat()),
-        JournalEntry("test-j2", JournalCategory.COMBAT, "Fought troll", datetime.utcnow().isoformat()),
-        JournalEntry("test-j2", JournalCategory.DISCOVERY, "Found map", datetime.utcnow().isoformat()),
+        JournalEntry("test-j2", JournalCategory.DISCOVERY, "Found cave", utcnow().isoformat()),
+        JournalEntry("test-j2", JournalCategory.COMBAT, "Fought troll", utcnow().isoformat()),
+        JournalEntry("test-j2", JournalCategory.DISCOVERY, "Found map", utcnow().isoformat()),
     ]
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as c:

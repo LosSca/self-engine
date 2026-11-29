@@ -17,6 +17,7 @@ from threading import Lock
 from typing import Any, Dict
 
 from app.db.prefs_store import default_db_path
+from app.utils.time import utcnow
 
 #: provider id -> (env var litellm reads, label, hint for the UI)
 PROVIDERS: Dict[str, Dict[str, str]] = {
@@ -188,7 +189,7 @@ class CredentialStore:
                     merged["base_url"],
                     merged["model"],
                     1 if keyless else 0,
-                    datetime.utcnow().isoformat(),
+                    utcnow().isoformat(),
                 ),
             )
             self._conn.commit()

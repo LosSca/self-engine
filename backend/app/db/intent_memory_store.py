@@ -15,7 +15,10 @@ back through the deterministic parser and the rules engine, so a stale row -
 a door renamed, an item removed - simply fails to resolve and the normal path
 takes over.
 """
+
 from __future__ import annotations
+
+from app.utils.time import utcnow
 
 import os
 import re
@@ -111,7 +114,7 @@ class IntentMemoryStore:
         if not scope or not key or not action_name:
             return None
         self.flush_hits()
-        now = datetime.utcnow().isoformat()
+        now = utcnow().isoformat()
         with self._lock:
             self._conn.execute(
                 "INSERT INTO intent_learnings "
@@ -173,7 +176,7 @@ class IntentMemoryStore:
                 pending.pop(row_id, None)
         if not batch:
             return 0
-        now = datetime.utcnow().isoformat()
+        now = utcnow().isoformat()
         with self._lock:
             self._conn.executemany(
                 "UPDATE intent_learnings SET hits=hits+?, updated_at=? WHERE id=?",

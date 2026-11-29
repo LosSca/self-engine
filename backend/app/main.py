@@ -65,9 +65,22 @@ async def _lifespan(_app):
     # the .env default even though the choice was still in the prefs table.
     # TestClient usually runs without lifespan and pytest sets
     # PYTEST_CURRENT_TEST, which keeps the suite on its own temporary state.
-    if not os.environ.get("PYTEST_CURRENT_TEST"):
-        _restore_route_from_prefs()
-    yield
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        yield
+        return
+
+    _restore_route_from_prefs()
+    # .env and the SQLite stores hold credentials and conversation traces; on a
+    # shared machine they must not stay readable by every local account.  The
+    # stores create their files lazily, so it is applied again on shutdown to
+    # catch files that first appeared during this run.
+    _hardened = restrict_sensitive_files()
+    if _hardened:
+        logging.getLogger(__name__).info("restricted permissions on %s", ", ".join(_hardened))
+    try:
+        yield
+    finally:
+        restrict_sensitive_files()
 
 
 app = FastAPI(title="Project Lunar", version="0.5.0", lifespan=_lifespan)
@@ -98,8 +111,18 @@ async def _validation_error_handler(request: Request, exc: RequestValidationErro
         content={"detail": _json_safe(exc.errors())},
     )
 
-if not os.environ.get("API_TOKEN", "").strip():
-    logging.getLogger(__name__).warning(
+# Authentication is resolved once, before the first request and before any
+# route module can serve data: a .env that declares API_TOKEN but was not
+# loaded is a configuration error, not a reason to run wide open.  The mode is
+# logged on every start so "auth=off" is visible in the console, not just an
+# easily missed warning far above it.
+from app.startup import check_auth, restrict_sensitive_files
+
+_AUTH_MODE = check_auth(allow_unloaded=bool(os.environ.get("PYTEST_CURRENT_TEST")))
+_LOGGER = logging.getLogger(__name__)
+_LOGGER.info("auth=%s", _AUTH_MODE)
+if _AUTH_MODE == "off":
+    _LOGGER.warning(
         "API_TOKEN is not set: any local process can drive this engine. "
         "Keep the backend on 127.0.0.1, or set API_TOKEN before exposing it."
     )

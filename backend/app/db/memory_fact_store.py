@@ -11,6 +11,8 @@ ACTIVE, when a fact supersedes another, how confidence aggregates - lives in
 app.models.memory and app.services.memory_ingestion, so that it can be tested
 without a database.
 """
+
+from app.utils.time import utcnow
 import hashlib
 import json
 import os
@@ -81,7 +83,7 @@ def fact_fingerprint(
 
 
 def _now() -> str:
-    return datetime.utcnow().isoformat()
+    return utcnow().isoformat()
 
 
 def _json_list(value) -> str:

@@ -7,6 +7,8 @@ move.
 """
 from __future__ import annotations
 
+from app.utils.time import utcnow
+
 import os
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
@@ -359,7 +361,7 @@ def export_campaign(campaign_id: str):
         return {
             "format": "lunar-campaign",
             "format_version": 1,
-            "exported_at": datetime.utcnow().isoformat(),
+            "exported_at": utcnow().isoformat(),
             "state": state.model_dump(mode="json"),
             "events": store.list_events(campaign_id, limit=100000),
         }
@@ -614,7 +616,7 @@ def campaign_rollback(campaign_id: str, body: RollbackRequest):
         restored = snapshot.model_copy(deep=True)
         restored.campaign_id = campaign_id
         restored.version = current.version + 1
-        restored.updated_at = datetime.utcnow().isoformat()
+        restored.updated_at = utcnow().isoformat()
         event = {
             "event_type": "state.rolled_back",
             "payload": {
@@ -670,7 +672,7 @@ def campaign_repair(campaign_id: str, body: RepairRequest):
             }
         repaired = result.state
         repaired.version = state.version + 1
-        repaired.updated_at = datetime.utcnow().isoformat()
+        repaired.updated_at = utcnow().isoformat()
         event = {
             "event_type": "state.repaired",
             "payload": {"from_version": state.version, "applied": applied},
@@ -698,6 +700,3 @@ def campaign_repair(campaign_id: str, body: RepairRequest):
     finally:
         game_store.close()
         scenario_store.close()
-
-
-

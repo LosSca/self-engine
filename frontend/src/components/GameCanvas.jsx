@@ -228,7 +228,7 @@ export default function GameCanvas() {
   const [draft, setDraft] = useState(null)
   // 'engine' = the campaign has an authoritative world bound, so rules decide
   // every outcome; 'narrative' = the legacy free-form LLM lane.
-  const [engineLane, setEngineLane] = useState({ checked: false, bound: false, state: null })
+  const [engineLane, setEngineLane] = useState({ checked: false, bound: false, reachable: null, state: null })
   // Storyline progress for the bound campaign: entered nodes, armed event
   // packs. Read-only; the engine advances it, the UI only reports it.
   const [campaignStory, setCampaignStory] = useState(null)
@@ -484,12 +484,13 @@ export default function GameCanvas() {
     }
   }
 
-  // A campaign is rule-driven as soon as it has a bound world. Probed once per
-  // campaign; a 404 from /state means the legacy narrative lane still owns it.
+  // A campaign is rule-driven as soon as it has a bound world. The lane probe
+  // answers 200 for unbound campaigns too, so a failed probe sets reachable:false
+  // and must not be read as "unbound": the engine-only affordances stay closed.
   useEffect(() => {
     let cancelled = false
     if (!activeCampaignId) {
-      setEngineLane({ checked: false, bound: false, state: null })
+      setEngineLane({ checked: false, bound: false, reachable: null, state: null })
       return () => { cancelled = true }
     }
     fetchEngineAvailability(activeCampaignId).then((availability) => {
@@ -704,13 +705,29 @@ export default function GameCanvas() {
         setStreaming(false)
         if (err?.name === 'AbortError') {
           appendMessage({ role: 'assistant', content: '（已停止接收这一回合的叙述。行动可能已经提交，刷新页面可确认当前状态。）' })
+          return
         }
+        // A rejected request (e.g. 409: no bound world) must not disappear:
+        // the player otherwise sees nothing after their turn.
+        appendMessage({
+          role: 'assistant',
+          content: `（这一回合没有提交：${err?.message || err}。请刷新确认当前状态，避免重复提交。）`,
+        })
       },
     })
   }
 
   const handleRewind = async () => {
-    if (!activeCampaignId || engineLane.bound || isStreaming || rewinding || messages.length === 0) return
+    // reachable === false means we could not ask which lane owns the campaign;
+    // rewinding then could roll back a rules turn behind the engine's back.
+    if (
+      !activeCampaignId
+      || engineLane.bound
+      || engineLane.reachable === false
+      || isStreaming
+      || rewinding
+      || messages.length === 0
+    ) return
     if (!window.confirm('撤销上一步行动？此操作不可恢复。')) return
     setRewinding(true)
     try {
@@ -719,7 +736,10 @@ export default function GameCanvas() {
       setSuggestions([])
       setDraft(null)
     } catch (err) {
-      console.error('Rewind failed:', err)
+      appendMessage({
+        role: 'assistant',
+        content: `（撤销失败：${err?.message || err}。当前进度未改动。）`,
+      })
     } finally {
       setRewinding(false)
     }
@@ -774,16 +794,25 @@ export default function GameCanvas() {
                 <span>存档 ID: {activeCampaignId?.slice(0, 8) || '离线'}</span>
                 {engineLane.checked && (
                   <span
-                    className={`normal-case border-l border-white/10 pl-2 ${engineLane.bound ? 'text-emerald-400/70' : 'text-white/25'}`}
+                    data-testid="lane-badge"
+                    className={`normal-case border-l border-white/10 pl-2 ${
+                      engineLane.reachable === false
+                        ? 'text-amber-400/70'
+                        : engineLane.bound ? 'text-emerald-400/70' : 'text-white/25'
+                    }`}
                     title={
-                      engineLane.bound
-                        ? '规则引擎接管：结果由确定性规则判定，叙事只负责描述'
-                        : '自由叙事模式：本战役尚未绑定世界，结果由 LLM 驱动'
+                      engineLane.reachable === false
+                        ? `引擎状态未知（${engineLane.error || '探测失败'}）：无法确认本战役是否由规则引擎接管`
+                        : engineLane.bound
+                          ? '规则引擎接管：结果由确定性规则判定，叙事只负责描述'
+                          : '自由叙事模式：本战役尚未绑定世界，结果由 LLM 驱动'
                     }
                   >
-                    {engineLane.bound
-                      ? `规则引擎 v${engineLane.state?.version ?? engineLane.version ?? 0}`
-                      : '自由叙事'}
+                    {engineLane.reachable === false
+                      ? '引擎状态未知'
+                      : engineLane.bound
+                        ? `规则引擎 v${engineLane.state?.version ?? engineLane.version ?? 0}`
+                        : '自由叙事'}
                   </span>
                 )}
                 {engineLane.bound && campaignStory && campaignStory.mode === 'storyline' && (
@@ -1000,8 +1029,12 @@ export default function GameCanvas() {
               )}
               <button
                 onClick={handleRewind}
-                disabled={engineLane.bound || isStreaming || rewinding || messages.length === 0}
-                title={engineLane.bound ? '规则模式请在世界编辑器的调试面板回滚状态版本' : '撤销上一步'}
+                disabled={engineLane.bound || engineLane.reachable === false || isStreaming || rewinding || messages.length === 0}
+                title={
+                  engineLane.reachable === false
+                    ? '引擎状态未知，无法确认回滚是否安全'
+                    : engineLane.bound ? '规则模式请在世界编辑器的调试面板回滚状态版本' : '撤销上一步'
+                }
                 aria-label="撤销上一步"
                 className="p-3 rounded-xl bg-white/5 border border-white/10 text-white/40 hover:text-rose-400 hover:border-rose-400/30 hover:bg-rose-400/10 transition-all disabled:opacity-20 disabled:cursor-not-allowed disabled:hover:text-white/40 disabled:hover:border-white/10 disabled:hover:bg-white/5"
               >

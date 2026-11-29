@@ -1,6 +1,8 @@
 // 后端地址：开发/浏览器模式下是相对路径 /api（vite proxy 或 scripts/serve-dist.mjs 反代到
 // 127.0.0.1:8000）。Tauri 桌面壳里页面来自 tauri://localhost，相对路径会打到壳身上，
 // 所以桌面壳会注入 window.__LUNAR_API_BASE__ = 'http://127.0.0.1:<port>'；普通网页不受影响。
+import { dispatchSseEvent } from './streamProtocol.js'
+
 export const BASE =
   (typeof window !== 'undefined' && window.__LUNAR_API_BASE__)
     ? String(window.__LUNAR_API_BASE__).replace(/\/+$/, '') + '/api'
@@ -104,104 +106,54 @@ export function streamAction({
     signal,
   })
     .then(async (res) => {
-      if (!res.ok) throw new Error('Action request failed')
+      if (!res.ok) {
+        // A 409 here is a real answer ("this campaign has no bound world, use
+        // compat_mode"), not a transport failure: keep the detail.
+        const raw = await res.text().catch(() => '')
+        let detail = raw
+        try {
+          const parsed = JSON.parse(raw)
+          detail = parsed.detail || parsed.message || raw
+        } catch { /* plain-text body */ }
+        throw new Error(detail ? `${res.status} ${String(detail).slice(0, 300)}` : `HTTP ${res.status}`)
+      }
       const reader = res.body.getReader()
       const decoder = new TextDecoder()
       let buffer = ''
 
-      const handleData = (data) => {
-        const control = data.trim()
-        if (control === '[DONE]') {
-          onDone?.()
-          return true
-        }
-        if (control.startsWith('[JOURNAL]')) {
-          try {
-            const entry = JSON.parse(control.slice(9))
-            onJournal?.(entry)
-          } catch { /* optional */ }
-          return false
-        }
-        if (control.startsWith('[MODE]')) {
-          onMode?.(control.slice(6))
-          return false
-        }
-        if (control.startsWith('[CRYSTAL]')) {
-          try {
-            const crystal = JSON.parse(control.slice(9))
-            onCrystal?.(crystal)
-          } catch { /* optional */ }
-          return false
-        }
-        if (control.startsWith('[PLOT_AUTO]')) {
-          try {
-            const plot = JSON.parse(control.slice(11))
-            onPlotAuto?.(plot)
-          } catch { /* optional */ }
-          return false
-        }
-        if (control.startsWith('[INVENTORY]')) {
-          try {
-            const item = JSON.parse(control.slice(11))
-            onInventory?.(item)
-          } catch { /* optional */ }
-          return false
-        }
-        if (control.startsWith('[IMAGE]')) {
-          try {
-            onImage?.(JSON.parse(control.slice(7)))
-          } catch { /* optional */ }
-          return false
-        }
-        if (control.startsWith('[SUGGESTIONS]')) {
-          try {
-            onSuggestions?.(JSON.parse(control.slice(13)))
-          } catch { /* optional */ }
-          return false
-        }
-        if (control.startsWith('[TRUNCATE_CLEAN]')) {
-          const cleanText = control.slice(16)
-          onTruncateClean?.(cleanText)
-          return false
-        }
-        if (control.startsWith('[USAGE]')) {
-          try {
-            const usage = JSON.parse(control.slice(7))
-            onUsage?.(usage)
-          } catch { /* optional */ }
-          return false
-        }
-        if (control.startsWith('[TRACE]')) {
-          try {
-            const trace = JSON.parse(control.slice(7))
-            onTrace?.(trace)
-          } catch { /* optional */ }
-          return false
-        }
-        // Strip inventory tags from narrative display
-        const cleaned = data
-          .replace(/\[ITEM_ADD:[^\]]+\]/g, '')
-          .replace(/\[ITEM_USE:[^\]]+\]/g, '')
-          .replace(/\[ITEM_LOSE:[^\]]+\]/g, '')
-        if (cleaned.trim()) {
-          onChunk?.(cleaned)
-        }
-        return false
+      const handlers = {
+        onChunk,
+        onJournal,
+        onMode,
+        onCrystal,
+        onPlotAuto,
+        onInventory,
+        onImage,
+        onSuggestions,
+        onTruncateClean,
+        onUsage,
+        onTrace,
+        onDone,
+        onError,
       }
 
       const handleEventBlock = (eventBlock) => {
         if (!eventBlock) return false
+        let eventName = ''
         const dataLines = []
-        const lines = eventBlock.split('\n')
-        for (const rawLine of lines) {
+        for (const rawLine of eventBlock.split('\n')) {
           const line = rawLine.replace(/\r$/, '')
-          if (!line.startsWith('data:')) continue
-          let payload = line.slice(5)
-          if (payload.startsWith(' ')) payload = payload.slice(1)
-          dataLines.push(payload)
+          if (line.startsWith('event:')) {
+            eventName = line.slice(6).trim()
+          } else if (line.startsWith('data:')) {
+            let payload = line.slice(5)
+            if (payload.startsWith(' ')) payload = payload.slice(1)
+            dataLines.push(payload)
+          }
         }
         if (dataLines.length === 0) return false
-        return handleData(dataLines.join('\n'))
+        // Frames carry their own type now; prose is never scanned for tags.
+        return dispatchSseEvent(eventName, dataLines.join('\n'), handlers) === 'done'
       }
 
       while (true) {
@@ -797,19 +749,29 @@ async function fetchEngineState(campaignId) {
 
 /** Which lane should answer this campaign? 'engine' once a world is bound. */
 export async function fetchEngineAvailability(campaignId) {
+  // The lane route answers 200 even for a campaign with no world, so a
+  // transport error is the engine being unreachable, not an unbound campaign.
+  // Callers must keep engine-only affordances (rewind) closed while reachable
+  // is false: "we could not ask" is not "there is nothing to ask".
+  let r
   try {
-    const r = await fetch(`${ENGINE_V1}/campaigns/${campaignId}/lane`)
-    if (!r.ok) return { bound: false, state: null, error: `HTTP ${r.status}` }
-    const lane = await r.json()
-    if (!lane.bound) return { bound: false, state: null }
-    let state = null
-    try {
-      state = await fetchEngineState(campaignId)
-    } catch { /* optional */ }
-    return { bound: true, state, worldId: lane.world_id }
+    r = await fetch(`${ENGINE_V1}/campaigns/${campaignId}/lane`)
   } catch (err) {
-    return { bound: false, state: null, error: String(err) }
+    return { bound: false, state: null, reachable: false, error: String(err) }
   }
+  if (!r.ok) return { bound: false, state: null, reachable: false, error: `HTTP ${r.status}` }
+  let lane
+  try {
+    lane = await r.json()
+  } catch (err) {
+    return { bound: false, state: null, reachable: false, error: String(err) }
+  }
+  if (!lane.bound) return { bound: false, state: null, reachable: true }
+  let state = null
+  try {
+    state = await fetchEngineState(campaignId)
+  } catch { /* the lane is enough to route; state can be refetched */ }
+  return { bound: true, state, reachable: true, worldId: lane.world_id }
 }
 
 /**

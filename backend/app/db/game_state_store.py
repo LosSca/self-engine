@@ -23,6 +23,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from app.models.game import GameState, WorldDefinition
+from app.utils.time import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -184,7 +185,7 @@ _MIGRATIONS: Dict[int, List[str]] = {
 }
 
 def _now() -> str:
-    return datetime.utcnow().isoformat()
+    return utcnow().isoformat()
 
 
 def _json_dump(value: Any) -> str:

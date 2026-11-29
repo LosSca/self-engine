@@ -4,7 +4,10 @@ A world is configuration data: locations, exits, items, doors, quests and
 events. Nothing about the demo village lives in code — it is loaded, validated
 and then persisted as a row so the same engine can host any world.
 """
+
 from __future__ import annotations
+
+from app.utils.time import utcnow
 
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -75,7 +78,7 @@ def build_initial_state(
         quests=initial_quest_progress(world),
         fired_events=[],
         skills=dict(world.starting_skills),
-        updated_at=datetime.utcnow().isoformat(),
+        updated_at=utcnow().isoformat(),
     )
 
 

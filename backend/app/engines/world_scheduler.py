@@ -22,7 +22,10 @@ This module adds neither a clock nor an event log. It is a pure planner over
 Nothing here decides whether an action is *allowed* - that stays in the rules
 engine, reached through `ActionService` when a due event actually does something.
 """
+
 from __future__ import annotations
+
+from app.utils.time import utcnow
 
 import logging
 import uuid
@@ -283,7 +286,7 @@ def _event(kind: EventType, payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _now() -> str:
-    return datetime.utcnow().isoformat()
+    return utcnow().isoformat()
 
 
 __all__ = [

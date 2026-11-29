@@ -1,3 +1,4 @@
+from app.utils.time import utcnow
 import sqlite3
 import json
 import os
@@ -58,7 +59,7 @@ class TraceStore:
                     self._conn.execute(sql)
                 self._conn.execute(
                     "INSERT INTO schema_version VALUES (?, ?)",
-                    (version, datetime.utcnow().isoformat()),
+                    (version, utcnow().isoformat()),
                 )
             self._conn.commit()
 
@@ -75,7 +76,7 @@ class TraceStore:
             keep = int(os.environ.get("LLM_TRACE_KEEP", "100"))
 
         trace_id = str(uuid.uuid4())
-        created_at = datetime.utcnow().isoformat()
+        created_at = utcnow().isoformat()
 
         with self._lock:
             row = self._conn.execute(

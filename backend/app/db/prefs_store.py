@@ -9,6 +9,8 @@ Only non-secret values are stored: API tokens stay in the browser because a
 shared backend must never hand a key back to whoever asks for /api/settings.
 """
 
+from app.utils.time import utcnow
+
 import json
 import os
 import sqlite3
@@ -217,7 +219,7 @@ class PrefsStore:
     def put(self, values: Dict[str, Any]) -> Dict[str, Any]:
         from datetime import datetime
 
-        now = datetime.utcnow().isoformat()
+        now = utcnow().isoformat()
         with self._lock:
             for key, value in values.items():
                 if key not in ALLOWED_KEYS:

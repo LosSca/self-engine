@@ -914,19 +914,68 @@ def _load_world_for_campaign(campaign_id: str):
         return None
 
 
-def _sse_lines(text: str, prefix: str = "") -> str:
-    """Encode text as one SSE event, one `data:` line per source line.
+#: SSE event names for the retired /game/action lane. Prose always travels as
+#: `event: narrative`; commands only as `event: control` with a JSON body.
+#: Before this split the client scanned every data line for "[IMAGE]" and
+#: friends, so model output that happened to start with one of those tags was
+#: executed as a command (load an arbitrary image, replace the prose, ...).
+_CONTROL_EVENT = "control"
+_NARRATIVE_EVENT = "narrative"
 
-    A multi-line payload must keep a `data:` prefix on every line: a bare
-    newline would end the event and the client would silently drop the rest
-    (the frontend re-joins the lines with "\n", so the text survives intact).
+#: tag -> (kind, payload is JSON). Only whole chunks produced by the compat
+#: session carry these tags; user-visible prose never does.
+_LEGACY_CONTROL_PREFIXES: tuple[tuple[str, str, bool], ...] = (
+    ("[SUGGESTIONS]", "suggestions", True),
+    ("[TRUNCATE_CLEAN]", "narrative_replace", False),
+    ("[USAGE]", "usage", True),
+    ("[TRACE]", "trace", True),
+    ("[JOURNAL]", "journal", True),
+    ("[MODE]", "mode", False),
+    ("[CRYSTAL]", "crystal", True),
+    ("[PLOT_AUTO]", "plot_auto", True),
+    ("[INVENTORY]", "inventory", True),
+    ("[IMAGE]", "image", True),
+)
+
+_UNSET = object()
+
+
+def _sse_event(event: str, data: str) -> str:
+    return f"event: {event}\ndata: {data}\n\n"
+
+
+def _sse_control(kind: str, value=_UNSET) -> str:
+    body: dict = {"kind": kind}
+    if value is not _UNSET:
+        body["value"] = value
+    return _sse_event(_CONTROL_EVENT, json.dumps(body, ensure_ascii=False))
+
+
+def _sse_text(text: str) -> str:
+    """One `narrative` event; a `data:` prefix on every source line.
+
+    A bare newline would end the event and the client would silently drop the
+    rest; the frontend re-joins the data lines with "\n", so the text survives.
     """
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    body = "".join(
-        f"data: {prefix if index == 0 else ''}{line}\n"
-        for index, line in enumerate(lines)
-    )
-    return body + "\n"
+    body = "".join(f"data: {line}\n" for line in lines)
+    return f"event: {_NARRATIVE_EVENT}\n{body}\n"
+
+
+def _legacy_control(chunk: str):
+    """Translate a compat-lane tag chunk into (kind, value), or None for prose."""
+    for prefix, kind, is_json in _LEGACY_CONTROL_PREFIXES:
+        if not chunk.startswith(prefix):
+            continue
+        raw = chunk[len(prefix):]
+        if not is_json:
+            return kind, raw
+        try:
+            return kind, json.loads(raw)
+        except (TypeError, ValueError):
+            logger.warning("Dropping malformed compat SSE control %s", kind)
+            return None
+    return None
 
 
 async def _unified_event_stream(req: PlayerActionRequest, service, scenario_store):
@@ -959,7 +1008,7 @@ async def _unified_event_stream(req: PlayerActionRequest, service, scenario_stor
                 if getter in done:
                     piece = getter.result()
                     streamed += len(piece)
-                    yield _sse_lines(piece)
+                    yield _sse_text(piece)
                     continue
                 getter.cancel()
                 break
@@ -968,17 +1017,19 @@ async def _unified_event_stream(req: PlayerActionRequest, service, scenario_stor
             while not queue.empty():
                 piece = queue.get_nowait()
                 streamed += len(piece)
-                yield _sse_lines(piece)
+                yield _sse_text(piece)
             error = None if task.cancelled() else task.exception()
         except asyncio.CancelledError:
             task.cancel()
             raise
         if error is None and task.cancelled():
-            yield "data: [DONE]\n\n"
+            yield _sse_control("done")
             return
         if isinstance(error, LookupError):
-            yield f"data: 无法继续：{error}\n\n"
-            yield "data: [DONE]\n\n"
+            # The turn never started: show the reason, then close the stream the
+            # same way a normal turn does so the reader stops waiting.
+            yield _sse_control("error", f"无法继续：{error}")
+            yield _sse_control("done")
             return
         if error is not None:
             raise error
@@ -1000,24 +1051,24 @@ async def _unified_event_stream(req: PlayerActionRequest, service, scenario_stor
         if streamed and text:
             # The incremental copy above was raw model output; this replaces it
             # with the same cleaned prose a non-streamed turn would have sent.
-            yield _sse_lines(text, prefix="[TRUNCATE_CLEAN]")
+            yield _sse_control("narrative_replace", text)
         elif text:
-            yield _sse_lines(text)
+            yield _sse_text(text)
         _mirror_unified_turn(req, before, result)
         # The rule lane never asks the model for next steps, so without this the
         # player would sit in front of an empty input box with no options.
         next_steps = _next_step_suggestions(req, result)
         if next_steps:
-            yield f"data: [SUGGESTIONS]{json.dumps(next_steps, ensure_ascii=False)}\n\n"
+            yield _sse_control("suggestions", next_steps)
         summary = get_call_summary()
-        yield f"data: [USAGE]{json.dumps(summary)}\n\n"
+        yield _sse_control("usage", summary)
         trace = get_call_trace()
         if trace:
             try:
                 _trace_store.append(req.campaign_id, action=req.action, entries=trace, summary=summary)
             except (AttributeError, KeyError, TypeError, ValueError, OSError) as exc:
                 logger.warning("Failed to persist LLM trace for campaign %s: %s", req.campaign_id, exc)
-        yield "data: [DONE]\n\n"
+        yield _sse_control("done")
     finally:
         try:
             game_store.close()
@@ -1155,12 +1206,12 @@ async def player_action(req: PlayerActionRequest):
     async def event_stream():
         reset_call_log()
         async for chunk in session.process_action(req.action, max_tokens=req.max_tokens):
-            # SSE requires each data line to be prefixed with "data:".
-            # This preserves paragraph breaks/newlines in streamed prose.
-            text = str(chunk).replace("\r\n", "\n").replace("\r", "\n")
-            for line in text.split("\n"):
-                yield f"data: {line}\n"
-            yield "\n"
+            text = str(chunk)
+            control = _legacy_control(text)
+            if control is not None:
+                yield _sse_control(*control)
+                continue
+            yield _sse_text(text)
         # Per-turn token summary. Reflects the synchronous calls drained by the
         # stream (detect_mode + narrator, ~90% of the turn's tokens); fire-and-forget
         # side effects log separately and are not in this snapshot.
@@ -1172,8 +1223,8 @@ async def player_action(req: PlayerActionRequest):
             summary["total_output_tokens"], summary["total_cache_read_tokens"],
             summary["total_cache_creation_tokens"], summary["total_time_s"],
         )
-        # Ride the existing SSE control-tag channel to the frontend devtools readout.
-        yield f"data: [USAGE]{json.dumps(summary)}\n\n"
+        # Typed frame: the client no longer scans prose for control tags.
+        yield _sse_control("usage", summary)
         # Full per-call trace (input sections + output) so the devtools panel can
         # show exactly what each synchronous call sent. json.dumps escapes newlines,
         # so the whole payload stays on one SSE data line.
@@ -1183,8 +1234,8 @@ async def player_action(req: PlayerActionRequest):
                 _trace_store.append(req.campaign_id, action=req.action, entries=trace, summary=summary)
             except (AttributeError, KeyError, TypeError, ValueError, OSError) as exc:
                 logger.warning("Failed to persist LLM trace for campaign %s: %s", req.campaign_id, exc)
-        yield f"data: [TRACE]{json.dumps(trace, ensure_ascii=False)}\n\n"
-        yield "data: [DONE]\n\n"
+        yield _sse_control("trace", trace)
+        yield _sse_control("done")
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 

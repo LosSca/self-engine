@@ -40,7 +40,7 @@
   情景与作者工具 `/api/scenarios` 13 条，记忆 `/api/memory` 7 条，角色库 `/api/characters` 6 条，
   供应商 `/api/providers` 3 条，意图学习表 `/api/intent` 2 条，健康检查 2 条，
   全局设置 `/api/settings`、偏好 `/api/prefs`、战役角色 `/api/campaigns` 各 1 条
-- 代码：后端 115 个 Python 模块、163 个测试文件；前端 30 个组件，页面与游戏内 13 个工具面板都按需懒加载
+- 代码：后端 117 个 Python 模块、167 个测试文件；前端 30 个组件、8 个 node:test 用例，页面与游戏内 13 个工具面板都按需懒加载
 - 模型：**不配置任何密钥也能完整游玩**——确定性叙事器按世界语言产出文本
 
 ### 一句话能做的事
@@ -117,7 +117,7 @@ SQLite（路径均可用环境变量覆盖）
         └─(可选) Neo4j 知识图谱镜像 —— ENGINE_GRAPH_MIRROR=1 且配置密码时启用
 ```
 
-**关键不变量**（见 `docs/review-overview.md`、`docs/delivery_review.md` 与 `docs/review-2026-11-15.md`）：
+**关键不变量**（现状见 `docs/review-2026-11-26.md`；`docs/review-overview.md` 与 `docs/review-2026-11-15.md` 为历史快照，`docs/delivery_review.md` 保留交付审查）：
 
 - 模型不写状态；叙事失败不回滚回合。
 - **状态先落地，叙事后发生**：模型只看见已经提交的回合，所以散文无法夹带物品、开锁或任务完成。
@@ -765,8 +765,9 @@ self-engine/
 ├── .env.example                 # 环境变量样例，安装脚本会复制为 .env
 ├── AGENTS.md / README.md / CHANGELOG.md
 ├── docs/                        # 48 篇；按阅读时机分组的索引见 README 的「文档索引」一节
-│   ├── review-2026-11-15.md     # 全量审查：结论、P0–P3 清单、逐条修复状态与回归测试名
-│   ├── review-overview.md       # 运行时结构、13 项验收矩阵、风险登记
+│   ├── review-2026-11-26.md     # 当前审查：P0–P2 清单、逐条修复状态与回归测试名
+│   ├── review-2026-11-15.md     # （历史快照）2026-11-15 全量审查
+│   ├── review-overview.md       # （历史快照）运行时结构、13 项验收矩阵、风险登记
 │   ├── delivery_review.md       # 七条需求与 14 条验收的交付审查
 │   ├── launch.md                # 启动器的端口探测、--prod 与日志行为
 │   ├── stage6_effect_registry.md / stage6_api_contracts.md
@@ -992,14 +993,15 @@ cd frontend && npx eslint src && npm run build
 > `TEMP` / `TMP` 必须设置：pytest 默认临时目录在部分 Windows 环境下不可写；
 > `-p no:cacheprovider` 同理，避免 `.pytest_cache` 写入失败。
 
-- 最近一次全量：**2153 passed / 8 skipped**（跳过项为未启动 Neo4j 的图谱测试），本机跑完约 **60 秒**（实测 56–68 秒，随并行任务浮动）。
-  前端模块 **2985** 个，构建约 2.6 秒；eslint **0 error**（13 条既有的 `react-hooks/exhaustive-deps` 警告）。
-  游戏内面板全部懒加载，`GameCanvas` 首包由 114.75 kB 降到 38.79 kB（gzip 31.75 → 13.89）。
-  `.github/workflows/` 里两条 CI（backend pytest / frontend lint+build）会守住这两个数字。
+- 最近一次全量：**2176 passed / 8 skipped**、10 条 warning（skip 为未启动 Neo4j 的图谱测试），本机跑完 **74.41 秒**（随并行任务浮动）。
+  前端模块 **2986** 个，构建约 **3 秒**；eslint **0 error**（13 条既有的 `react-hooks/exhaustive-deps` 警告），`npm test` **8 passed**。
+  游戏内面板全部懒加载，`GameCanvas` 首包由 114.75 kB 降到 39.37 kB（gzip 31.75 → 14.07）。
+  `.github/workflows/` 里三条 CI（backend 三腿 pytest、frontend lint+build+unit tests、desktop 构建）守住这些数字；
+  后端矩阵覆盖 Python 3.11/3.13 与 Windows runner，锁定依赖腿用 `backend/requirements.lock` 复现。
 - 验收走查集中在 `backend/tests/api/test_acceptance_story.py`（5 个用例），覆盖 14 条验收：
   建世界/钥匙/拾取/无钥匙被拒/有钥匙通过/门状态与事件/任务进度/叙事/存档重载/幂等/
   叙事失败不回滚/非法事件配置/模拟只读/中文世界读中文。
-- 测试按 `backend/tests/{api,db,engines,models,services,scripts}` 分层（163 个测试文件），
+- 测试按 `backend/tests/{api,db,engines,models,services,scripts}` 分层（167 个测试文件），
   包括效果注册表对齐、事件分支、NPC 知识可见性、并发 CAS、幂等重放、内容策略与本地回退、
   角色路由与降级、NPC 档案的知识隔离、演化提案的「未写入不叫已采纳」、游戏时钟暂停即冻结等。
 - 架构场景跑成测试：`backend/tests/services/test_architecture_acceptance.py`（10 个用例）——
@@ -1018,8 +1020,8 @@ cd frontend && npx eslint src && npm run build
 
 ## 已知限制
 
-取自 `docs/review-overview.md` 的 13 项验收矩阵中标记为"部分"的缺口、风险登记，
-`docs/delivery_review.md` 里如实记录的未验证面，以及 `docs/review-2026-11-15.md` 的全量审查结论：
+取自 `docs/review-2026-11-26.md` 的最新审查、`docs/review-overview.md` 的 13 项验收矩阵中标记为"部分"的缺口与风险登记，
+以及 `docs/delivery_review.md` 里如实记录的未验证面：
 
 | # | 系统 | 状态 | 主要缺口 |
 |---|------|------|----------|
@@ -1102,9 +1104,10 @@ cd frontend && npx eslint src && npm run build
 
 | 文档 | 内容 |
 | --- | --- |
-| [`docs/review-overview.md`](docs/review-overview.md) | 运行时结构、13 项验收矩阵、风险登记 |
+| [`docs/review-2026-11-26.md`](docs/review-2026-11-26.md) | 当前审查：结论、P0–P2 清单、逐条修复状态与回归测试名（先看这篇） |
+| [`docs/review-overview.md`](docs/review-overview.md) | 历史快照（2026-11-01）：运行时结构、13 项验收矩阵、风险登记 |
 | [`docs/delivery_review.md`](docs/delivery_review.md) | 需求 ①–⑦ 的交付审查：代码库里现在是什么，含没做到的部分 |
-| [`docs/review-2026-11-15.md`](docs/review-2026-11-15.md) | 全量审查：结论、P0–P3 清单、逐条修复状态与回归测试名 |
+| [`docs/review-2026-11-15.md`](docs/review-2026-11-15.md) | 历史快照（2026-11-15）：全量审查结论、P0–P3 清单 |
 | [`docs/hybrid-world-simulation.md`](docs/hybrid-world-simulation.md) | 架构准入原则：新模块必须逐条回答的问题 |
 
 **要跑起来 / 接模型**

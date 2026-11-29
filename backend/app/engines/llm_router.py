@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+from app.utils.time import utcnow
 import asyncio
 import inspect
 import json
@@ -227,12 +229,12 @@ def _dump_call(
         return
     try:
         _DUMP_DIR.mkdir(parents=True, exist_ok=True)
-        ts = datetime.utcnow().strftime("%Y%m%dT%H%M%S_%f")[:-3]
+        ts = utcnow().strftime("%Y%m%dT%H%M%S_%f")[:-3]
         short_id = uuid.uuid4().hex[:6]
         safe_caller = caller.replace(":", "_").replace("/", "_")[:60]
         path = _DUMP_DIR / f"{ts}_{short_id}_{safe_caller}.json"
         record = {
-            "timestamp_utc": datetime.utcnow().isoformat(),
+            "timestamp_utc": utcnow().isoformat(),
             "caller": caller,
             "model": model,
             "max_tokens": max_tokens,

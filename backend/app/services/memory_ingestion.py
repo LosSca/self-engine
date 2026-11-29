@@ -25,7 +25,10 @@ already carry structured payloads. The LLM extractor only sees what the
 deterministic pass could not read, and is skipped entirely when no model is
 configured.
 """
+
 from __future__ import annotations
+
+from app.utils.time import utcnow
 
 import json
 import logging
@@ -109,7 +112,7 @@ MUTABLE_PREDICATES: frozenset = frozenset(
 
 
 def _now() -> str:
-    return datetime.utcnow().isoformat()
+    return utcnow().isoformat()
 
 
 def _text_of(event: Event, limit: int = 400) -> str:

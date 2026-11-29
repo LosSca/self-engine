@@ -1,3 +1,4 @@
+from app.utils.time import utcnow
 import sqlite3
 import json
 import uuid
@@ -284,7 +285,7 @@ class ScenarioStore:
                     self._conn.execute(sql)
                 self._conn.execute(
                     "INSERT INTO schema_version VALUES (?, ?)",
-                    (version, datetime.utcnow().isoformat()),
+                    (version, utcnow().isoformat()),
                 )
             self._conn.commit()
 
@@ -315,7 +316,7 @@ class ScenarioStore:
             opening_narrative=opening_narrative,
             language=language,
             lore_text=lore_text,
-            created_at=datetime.utcnow().isoformat(),
+            created_at=utcnow().isoformat(),
             setup_questions=setup_questions or [],
             opening_mode=opening_mode if opening_mode in ("fixed", "ai") else "fixed",
             ai_opening_directive=ai_opening_directive,
@@ -385,7 +386,7 @@ class ScenarioStore:
             card_type=card_type,
             name=name,
             content=content,
-            created_at=datetime.utcnow().isoformat(),
+            created_at=utcnow().isoformat(),
         )
         with self._lock:
             self._conn.execute(
@@ -416,7 +417,7 @@ class ScenarioStore:
             id=str(uuid.uuid4()),
             scenario_id=scenario_id,
             player_name=player_name,
-            created_at=datetime.utcnow().isoformat(),
+            created_at=utcnow().isoformat(),
             setup_answers={},
             generated_opening="",
             combat_enabled=True,
@@ -530,7 +531,7 @@ class ScenarioStore:
             description=description,
             portrait_url=portrait_url,
             is_player=is_player,
-            created_at=datetime.utcnow().isoformat(),
+            created_at=utcnow().isoformat(),
         )
         with self._lock:
             self._conn.execute(
@@ -789,7 +790,7 @@ class ScenarioStore:
             **entry.model_dump(),
             id=str(uuid.uuid4()),
             scenario_id=scenario_id,
-            created_at=datetime.utcnow().isoformat(),
+            created_at=utcnow().isoformat(),
         )
         with self._lock:
             self._conn.execute(
@@ -875,7 +876,7 @@ class ScenarioStore:
         )
 
     def set_play_config(self, scenario_id: str, config: PlayConfig) -> PlayConfig:
-        now = datetime.utcnow().isoformat()
+        now = utcnow().isoformat()
         with self._lock:
             self._conn.execute(
                 "INSERT INTO scenario_play_config "
@@ -971,7 +972,7 @@ class ScenarioStore:
                         temperature,
                         max_tokens,
                         notes,
-                        datetime.utcnow().isoformat(),
+                        utcnow().isoformat(),
                     ),
                 )
             self._conn.commit()
@@ -995,7 +996,7 @@ class ScenarioStore:
             **preset.model_dump(),
             id=str(uuid.uuid4()),
             is_builtin=False,
-            created_at=datetime.utcnow().isoformat(),
+            created_at=utcnow().isoformat(),
         )
         with self._lock:
             self._conn.execute(
