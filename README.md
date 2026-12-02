@@ -40,7 +40,7 @@
   情景与作者工具 `/api/scenarios` 13 条，记忆 `/api/memory` 7 条，角色库 `/api/characters` 6 条，
   供应商 `/api/providers` 3 条，意图学习表 `/api/intent` 2 条，健康检查 2 条，
   全局设置 `/api/settings`、偏好 `/api/prefs`、战役角色 `/api/campaigns` 各 1 条
-- 代码：后端 120 个 Python 模块、172 个测试文件；前端 31 个组件、28 个 node:test 用例，页面与游戏内 13 个工具面板都按需懒加载
+- 代码：后端 159 个 Python 模块、166 个测试文件；前端 91 个组件、28 个 node:test 用例，页面与游戏内 13 个工具面板都按需懒加载
 - 模型：**不配置任何密钥也能完整游玩**——确定性叙事器按世界语言产出文本
 
 ### 一句话能做的事
@@ -803,7 +803,7 @@ self-engine/
 │   │   │                        # trace_store / prefs_store / credential_store /
 │   │   │                        # memory_fact_store / intent_memory_store
 │   │   │                        # （prefs、credentials、intent 复用 scenarios.db 连接）
-│   │   ├── engines/             # 规则与引擎层（30 个模块）
+│   │   ├── engines/             # 规则与引擎层（45 个模块）
 │   │   ├── models/              # game.py / knowledge.py / work.py
 │   │   ├── services/            # 编排与服务层（action_service 是唯一写入口）
 │   │   └── utils/
@@ -819,7 +819,7 @@ self-engine/
 │       └── lib/                 # interpolate / theme / scenarioTypes
 ```
 
-**engines/**（30 个模块）：`action_registry`（行动目录）、`rules_engine`（纯函数判定）、
+**engines/**（45 个模块）：`action_registry`（行动目录）、`rules_engine`（纯函数判定）、
 `event_engine`（事件与效果注册表）、`quest_engine`、`story_engine`、`combat_engine`、
 `journal_engine`、`narrator_engine`、`memory_engine`、`npc_mind_engine`、`plot_generator`、
 `world_reactor`、`inventory_engine`、`item_proposals`、`opening_generator`、`llm_router`、
@@ -838,7 +838,7 @@ self-engine/
 `authoring_session`（一句话变成编辑操作）、`scenario_author`、`scenario_service`、
 `scenario_interpolation`、`starter_worlds`、`state_diagnostics`、`ai_generator`、`card_images`、
 `draft_generator`（单字段草稿）、`web_search`（联网取材）、`work_catalogue` / `work_generator`、
-`game_session`（旧聊天链路的会话）。
+`fact_ingest`（回合提交后的事实抽取）、`compat_views`（旧 URL 的只读投影）。
 
 ---
 
@@ -922,26 +922,25 @@ self-engine/
 | POST | `/worlds/{id}/authoring/propose` / `commit` | 对话式补全的提案与落盘 |
 | POST | `/worlds/{id}/evolution/propose`（含 `approve` / `reject`） | 世界演化 |
 
-### 旧聊天链路 `/api/game`（流式，正在日落）
+### 旧聊天链路 `/api/game`（只读兼容层）
 
 24 条路径：`action`（SSE 流）、`characters`、`clock`、`crystallize`、`generate`、
 `graph-search`、`history`、`inject-npc-seed`、`inventory`、`journal`、`memory-crystals`、
 `npc-minds`（含单条 PUT/DELETE）、`pause` / `resume`、`regenerate-opening`、`rewind`、
 `scenario-view`、`settings`、`setup-answers` / `setup-state`、`timeskip`、`traces`、`world-graph`。
 
-这些 URL 作为兼容层保留，但**背后的执行机制正在退役**：
+这些 URL 作为兼容层保留，但**旧会话已经删除**：
 
-- 写入：`POST /api/game/{id}/action` 只有一条自动路径——规则链路（`TextActionService` →
-  `ActionService`）。没绑定世界的战役会拿到 409，响应里写明可以重新绑定规则世界，或传
-  `compat_mode: true` 显式进入旧会话；**不会再静默分流到旧 LLM 引擎**。
+- 写入：`POST /api/game/{id}/action` 与 `/api/v1/campaigns/{id}/actions` 走同一个
+  `ActionService`（`TextActionService` 解析 → 规则引擎判定 → 同一事务提交 → 再叙述）。
+  没有第二条写路径、没有 `compat_mode` 开关、也没有静默回退到旧 LLM 引擎；未绑定世界的
+  战役会拿到 409，响应里说明要先绑定规则世界。
 - 读取：`history`、`journal`、`inventory`、`npc-minds`、`characters`、`memory-crystals`、
-  `graph-search`、`rewind` 已改成只读投影（`app/services/compat_views.py` 与共享引擎），
-  不再为了回答一个面板而重建 `GameSession`。
+  `graph-search`、`rewind` 都是只读投影（`app/services/compat_views.py`、事件库与共享引擎），
+  不再为了回答一个面板而重建会话。
+- `services/game_session.py` 已删除；回合提交后的事实抽取由 `services/fact_ingest` 异步执行。
 - 旧存档的 `EventStore` 记录只作为**可读记录**保留，不会被当作已验证事实导入权威状态。
-- 仍待退役：`GameSession.process_action()` 本身（当前只经 `compat_mode` 可达）、
-  旧库存写入分支、`inject-npc-seed` / `timeskip` 对活动会话的依赖。
-
-这条链路默认不写权威状态（`LEGACY_APPLY_ITEM_TAGS=0`），用于未绑定世界的冒险。
+- `inject-npc-seed` / `timeskip` 不再依赖活动会话，直接读权威状态。
 
 ### 情景、作者草稿与角色
 
@@ -1005,15 +1004,15 @@ cd frontend && npx eslint src && npm run build
 > `TEMP` / `TMP` 必须设置：pytest 默认临时目录在部分 Windows 环境下不可写；
 > `-p no:cacheprovider` 同理，避免 `.pytest_cache` 写入失败。
 
-- 最近一次全量：**2218 passed / 8 skipped**、10 条 warning（skip 为未启动 Neo4j 的图谱测试），本机跑完 **68.02 秒**（随并行任务浮动）。
-  前端模块 **3043** 个，构建约 **2.6 秒**；eslint **0 error**（13 条既有的 `react-hooks/exhaustive-deps` 警告），`npm test` **28 passed**。
+- 最近一次全量：**2131 passed / 8 skipped**、10 条 warning（skip 为未启动 Neo4j 的图谱测试），本机跑完 **86.41 秒**（随并行任务浮动）。
+  前端模块 **3065** 个，构建约 **2.5 秒**；eslint **0 error**（13 条既有的 `react-hooks/exhaustive-deps` 警告），`npm test` **28 passed**。
   游戏内面板全部懒加载，`GameCanvas` 首包由 114.75 kB 降到 39.55 kB（gzip 31.75 → 14.14）。
   `.github/workflows/` 里三条 CI（backend 三腿 pytest、frontend lint+build+unit tests、desktop 构建）守住这些数字；
   后端矩阵覆盖 Python 3.11/3.13 与 Windows runner，锁定依赖腿用 `backend/requirements.lock` 复现。
 - 验收走查集中在 `backend/tests/api/test_acceptance_story.py`（5 个用例），覆盖 14 条验收：
   建世界/钥匙/拾取/无钥匙被拒/有钥匙通过/门状态与事件/任务进度/叙事/存档重载/幂等/
   叙事失败不回滚/非法事件配置/模拟只读/中文世界读中文。
-- 测试按 `backend/tests/{api,db,engines,models,services,scripts}` 分层（172 个测试文件），
+- 测试按 `backend/tests/{api,db,engines,models,services,scripts}` 分层（166 个测试文件），
   包括效果注册表对齐、事件分支、NPC 知识可见性、并发 CAS、幂等重放、内容策略与本地回退、
   角色路由与降级、NPC 档案的知识隔离、演化提案的「未写入不叫已采纳」、游戏时钟暂停即冻结等。
 - 架构场景跑成测试：`backend/tests/services/test_architecture_acceptance.py`（10 个用例）——
@@ -1053,14 +1052,11 @@ cd frontend && npx eslint src && npm run build
 
 矩阵之外还有三处结构性缺口，同样来自审查文档：
 
-- **旧聊天链路正在日落**：`POST /api/game/action` 现在**只有规则链路一条自动路径**——
-  没有绑定世界的战役会返回 409 并说明原因，不再静默切到旧 LLM 执行分支；旧会话只能通过
-  `compat_mode: true` 显式指定。面板读取（历史 / 日志 / 背包 / NPC 心智 / 记忆晶体 / 角色名册 /
-  图谱搜索）已改为 `app/services/compat_views.py` 的只读投影，不再为了看一眼面板而重建
-  `GameSession`。规则链路已把历史重建与静态 prompt 块从 `services/game_session.py`
-  拆到 `session_rebuild.py` 与 `prompt_blocks.py`。剩余待办：旧存档的数据迁移（旧聊天记录
-  不当作已验证事实导入权威状态，只作为可读记录保留），以及在前端不再依赖旧状态写入接口后
-  删除 `GameSession.process_action()`。
+- **旧聊天写路径已日落**：`POST /api/game/action` 与 `/api/v1/.../actions` 共用
+  `ActionService`，没有 `compat_mode`、没有第二条执行分支；没绑定世界的战役返回 409 并说明原因。
+  面板读取（历史 / 日志 / 背包 / NPC 心智 / 记忆晶体 / 角色名册 / 图谱搜索）是
+  `app/services/compat_views.py` 的只读投影，`GameSession` 已删除。剩余待办只有旧存档的
+  数据迁移：旧聊天记录不当作已验证事实导入权威状态，只作为可读记录保留。
 - **叙事语言**只支持中/英二选一；世界工坊未暴露 `language` 字段。
 - **作品库**是六部内置作品 + 可选模型补写，没有联网检索；**世界演化**只能新增，不能改字段或删除，
   故事线不在演化链路里；**角色路由**只有 narrative / system / memory 三个角色，不能按 NPC 单独分配模型。
@@ -1075,10 +1071,10 @@ cd frontend && npx eslint src && npm run build
 学习表按归一化后的短语精确匹配（去 `[DO]`/`[SAY]` 信封、NFKC、小写、压空白、去首尾标点），
 不做语义泛化，作用域是单个世界；意图顾问默认关闭，问一次失败就退化成一次 `improvise` 尝试。
 
-**后端只支持单进程运行。** `backend/app/api/routes_game.py:111` 的 `_sessions` 是进程内字典，
-挂载着每个战役的模型实例与内存态（`_ensure_session` 命中就直接复用），所以 `uvicorn --workers N`
-或多副本部署会出现"同一战役落在不同进程"的脑裂：NPC 心智、登记过的实例与缓存各算一套。
-`launch.py` 起 uvicorn 时从不传 `--workers`，默认单进程；确实要扩到多进程，得先把会话状态外置。
+**后端只支持单进程运行。** 权威状态在 SQLite（`game_state.db` / `events.db`），进程内没有会话
+字典；但进程内仍有缓存（叙述者客户端、记忆投影、`_narrator_cache`），所以 `uvicorn --workers N`
+或多副本部署会让每个 worker 各算一套投影。`launch.py` 起 uvicorn 时从不传 `--workers`，默认
+单进程；确实要扩到多进程，得先让这些缓存可共享。
 
 ### 环境相关的四处坑
 

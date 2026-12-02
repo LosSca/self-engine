@@ -2,10 +2,8 @@
 
 Prose always travels as 'event: narrative'; commands only as 'event: control'
 with a JSON body ({"kind": ..., "value": ...}), so model output that happens to
-start with a legacy tag can never execute anything in the browser. The compat
-lane's [MODE]/[IMAGE]/[SUGGESTIONS] tags are translated server-side into
-control frames here (see docs/review-2026-11-26.md P2-23 and
-tests/api/test_sse_frames.py).
+start with a control tag can never execute anything in the browser (see
+docs/review-2026-11-26.md P2-23 and tests/api/test_sse_frames.py).
 
 The routes_game facade mounts this module's router without a prefix, so POST
 /api/game/action keeps the exact path, method, status codes and frame order it
@@ -21,13 +19,11 @@ from pydantic import BaseModel, Field
 
 from app.api.routes_game_common import (
     _campaign_characters,
-    _ensure_session,
     _event_store,
     _game_state_db_path,
     _llm,
     _load_world_for_campaign,
     _scenario_db_path,
-    _sessions,
     _trace_store,
     apply_model_policy,
 )
@@ -43,8 +39,7 @@ from app.engines.llm_router import (
 )
 from app.services.action_service import ActionService
 from app.services.narrative_service import LLMNarrator, TemplateNarrator
-from app.services.scenario_interpolation import interpolate
-from app.services.suggestions import suggestions_for_result, target_directive
+from app.services.suggestions import suggestions_for_result
 from app.services.text_action_service import TextActionService
 
 logger = logging.getLogger(__name__)
@@ -67,10 +62,6 @@ class PlayerActionRequest(BaseModel):
     #: lane binds the reaction to it; the narrator lane gets it as a directive.
     target_id: str = Field(default="", max_length=64)
     target_name: str = Field(default="", max_length=200)
-    #: Explicit opt-in to the retired legacy lane. It exists only for a saved
-    #: campaign whose world can no longer be provisioned; it is never chosen
-    #: automatically, so a campaign cannot change its fact authority by itself.
-    compat_mode: bool = False
 
 
 # ---------------------------------------------------------------- unified lane
@@ -79,36 +70,18 @@ class PlayerActionRequest(BaseModel):
 # utterance is parsed into the same ActionRequest, decided by the same rule
 # engine, committed in the same transaction and only then narrated.
 #
-# Sunset status (see app/services/game_session.py): GameSession.process_action
-# is a RETIRED compatibility lane. It is reachable only when the client sends
-# `compat_mode: true`, which exists for a saved campaign whose world cannot be
-# provisioned. It is never selected automatically: the silent fallback was
-# removed because it let one campaign be judged by two different fact models
-# depending on whether a world happened to be bound.
+# The legacy chat lane (GameSession.process_action) is gone: there is no second
+# code path to select, no `compat_mode` flag, and no silent fallback, so an
+# utterance can never be judged by two different fact models.
 
 
-#: SSE event names for the retired /game/action lane. Prose always travels as
+#: SSE event names for /game/action. Prose always travels as
 #: `event: narrative`; commands only as `event: control` with a JSON body.
 #: Before this split the client scanned every data line for "[IMAGE]" and
 #: friends, so model output that happened to start with one of those tags was
 #: executed as a command (load an arbitrary image, replace the prose, ...).
 _CONTROL_EVENT = "control"
 _NARRATIVE_EVENT = "narrative"
-
-#: tag -> (kind, payload is JSON). Only whole chunks produced by the compat
-#: session carry these tags; user-visible prose never does.
-_LEGACY_CONTROL_PREFIXES: tuple[tuple[str, str, bool], ...] = (
-    ("[SUGGESTIONS]", "suggestions", True),
-    ("[TRUNCATE_CLEAN]", "narrative_replace", False),
-    ("[USAGE]", "usage", True),
-    ("[TRACE]", "trace", True),
-    ("[JOURNAL]", "journal", True),
-    ("[MODE]", "mode", False),
-    ("[CRYSTAL]", "crystal", True),
-    ("[PLOT_AUTO]", "plot_auto", True),
-    ("[INVENTORY]", "inventory", True),
-    ("[IMAGE]", "image", True),
-)
 
 _UNSET = object()
 
@@ -134,21 +107,6 @@ def _sse_text(text: str) -> str:
     body = "".join(f"data: {line}\n" for line in lines)
     return f"event: {_NARRATIVE_EVENT}\n{body}\n"
 
-
-def _legacy_control(chunk: str):
-    """Translate a compat-lane tag chunk into (kind, value), or None for prose."""
-    for prefix, kind, is_json in _LEGACY_CONTROL_PREFIXES:
-        if not chunk.startswith(prefix):
-            continue
-        raw = chunk[len(prefix):]
-        if not is_json:
-            return kind, raw
-        try:
-            return kind, json.loads(raw)
-        except (TypeError, ValueError):
-            logger.warning("Dropping malformed compat SSE control %s", kind)
-            return None
-    return None
 
 
 def _build_advisor():
@@ -216,8 +174,8 @@ class RulesLaneUnavailable(RuntimeError):
     """Raised when a campaign cannot be served by the rules lane at all.
 
     The message is the user-facing explanation: it is turned into a 409 by the
-    action endpoint so the client can offer `compat_mode` explicitly instead
-    of silently receiving a different game.
+    action endpoint, so a campaign that cannot be played says why instead of
+    silently receiving a different game.
     """
 
 
@@ -265,8 +223,7 @@ def _unified_service(req: PlayerActionRequest):
             raise RulesLaneUnavailable(
                 "This campaign has no rules world and none could be provisioned. "
                 "Logs, crystals and journal stay readable; to keep playing, rebind "
-                "a world in the scenario editor, or resend the action with "
-                "compat_mode=true to run the retired legacy lane on purpose."
+                "a world in the scenario editor."
             )
         service.action_service = ActionService(
             game_store,
@@ -475,8 +432,9 @@ async def _unified_event_stream(req: PlayerActionRequest, service, scenario_stor
 
 @router.post("/action")
 async def player_action(req: PlayerActionRequest):
-    # Apply the user's LLM settings per-request first: both lanes narrate with
-    # the same router, and the unified lane has no legacy session to configure.
+    """Run one turn: parse the utterance, commit it, then narrate it."""
+    # Apply the user's LLM settings per-request first: the narrator reads the
+    # router, so the policy has to be in place before the turn starts.
     try:
         provider = LLMProvider(req.provider)
     except ValueError:
@@ -485,79 +443,13 @@ async def player_action(req: PlayerActionRequest):
     _llm.config.temperature = req.temperature
     _llm.config.max_tokens = req.max_tokens
 
-    # The rules lane is the only automatic path: the utterance is parsed,
-    # decided and committed by the rule engine, and only then narrated.
-    if not req.compat_mode:
-        try:
-            service, scenario_store = _unified_service(req)
-        except RulesLaneUnavailable as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        # Drop the cached legacy session so returning to it rebuilds from events.
-        _sessions.pop(req.campaign_id, None)
-        return StreamingResponse(
-            _unified_event_stream(req, service, scenario_store),
-            media_type="text/event-stream",
-        )
-
-    # Retired lane, reachable only through an explicit compat_mode request.
-    # Its prose can no longer mutate items: see app/engines/item_proposals.py.
-    session = _ensure_session(req.campaign_id)
-    # Update session with request-specific values that may differ per action.
-    # The frontend may send the raw tone template — re-interpolate against the
-    # session's setup answers so {var} tokens never reach the narrator.
-    if req.scenario_tone:
-        session.scenario_tone = interpolate(
-            req.scenario_tone, session._setup_answers,
-            context=f"campaign:{req.campaign_id}:tone",
-        )
-    session.language = req.language or session.language
-    if req.combat_enabled is not None:
-        session.set_combat_enabled(req.combat_enabled)
-    # A turn aimed at a named character: the free-form lane has no rule engine
-    # to bind the reaction, so the binding has to be stated in the prompt.
-    if req.target_name:
-        directive = target_directive(req.target_name, req.language or session.language)
-        if directive:
-            # Scenario tone is the one per-session instruction block the
-            # narrator already receives; append rather than replace so the
-            # world's own directions survive.
-            base_tone = getattr(session, "scenario_tone", "") or ""
-            session.scenario_tone = (
-                f"{base_tone}\n\n{directive}" if base_tone else directive
-            )
-
-    async def event_stream():
-        reset_call_log()
-        async for chunk in session.process_action(req.action, max_tokens=req.max_tokens):
-            text = str(chunk)
-            control = _legacy_control(text)
-            if control is not None:
-                yield _sse_control(*control)
-                continue
-            yield _sse_text(text)
-        # Per-turn token summary. Reflects the synchronous calls drained by the
-        # stream (detect_mode + narrator, ~90% of the turn's tokens); fire-and-forget
-        # side effects log separately and are not in this snapshot.
-        summary = get_call_summary()
-        logger.warning(
-            "📊 ACTION COMPLETE: %d LLM calls, %d input, %d output, "
-            "%d cache_read, %d cache_creation, %.1fs total",
-            summary["call_count"], summary["total_input_tokens"],
-            summary["total_output_tokens"], summary["total_cache_read_tokens"],
-            summary["total_cache_creation_tokens"], summary["total_time_s"],
-        )
-        # Typed frame: the client no longer scans prose for control tags.
-        yield _sse_control("usage", summary)
-        # Full per-call trace (input sections + output) so the devtools panel can
-        # show exactly what each synchronous call sent. json.dumps escapes newlines,
-        # so the whole payload stays on one SSE data line.
-        trace = get_call_trace()
-        if trace:
-            try:
-                _trace_store.append(req.campaign_id, action=req.action, entries=trace, summary=summary)
-            except (AttributeError, KeyError, TypeError, ValueError, OSError) as exc:
-                logger.warning("Failed to persist LLM trace for campaign %s: %s", req.campaign_id, exc)
-        yield _sse_control("trace", trace)
-        yield _sse_control("done")
-
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+    # The rules lane is the only path: the utterance is parsed, decided and
+    # committed by the rule engine, and only then narrated.
+    try:
+        service, scenario_store = _unified_service(req)
+    except RulesLaneUnavailable as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return StreamingResponse(
+        _unified_event_stream(req, service, scenario_store),
+        media_type="text/event-stream",
+    )

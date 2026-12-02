@@ -3,8 +3,9 @@
 Every handler here is a GET and every one of them is a projection: the
 scenario surface, the wizard state, the clock, the transcript, traces, the
 journal, NPC minds, the character roster, memory crystals, inventory, and the
-two graph reads. Nothing in this module writes state; the journal and
-inventory reads keep their legacy GameSession fallback exactly as before.
+two graph reads. Nothing in this module writes state: every panel rebuilds
+what it needs from the event store and the campaign state, never from a
+process-local session.
 
 The routes_game facade mounts this module's router without a prefix, so the
 paths and methods are the ones the single file published.
@@ -17,21 +18,21 @@ from fastapi import APIRouter, HTTPException
 from app.api.routes_game_common import (
     NEO4J_ERRORS,
     _campaign_characters,
-    _ensure_session,
     _event_store,
     _game_state_db_path,
     _get_graph_engine,
     _get_graphiti_engine,
+    _journal_for,
     _load_player_character_for_campaign,
     _memory,
     _npc_mind_engine,
     _scenario_db_path,
-    _sessions,
     _trace_store,
     campaign_clock_paused,
 )
 from app.db.game_state_store import GameStateStore
 from app.db.scenario_store import ScenarioStore
+from app.engines.inventory_engine import InventoryEngine
 from app.engines.journal_engine import JournalCategory
 from app.services import compat_views
 from app.services.retrieval.graph_query import build_graph_query
@@ -191,25 +192,22 @@ async def get_setup_state(campaign_id: str):
 @router.get("/{campaign_id}/clock")
 async def get_campaign_clock(campaign_id: str):
     """Report the in-game clock, and whether it is running, paused or idle."""
-    session = _sessions.get(campaign_id)
-    paused = campaign_clock_paused(campaign_id)
+    state = None
     clock = None
     try:
         from app.engines.game_clock import Clock
-        from app.db.game_state_store import GameStateStore
 
         with GameStateStore(_game_state_db_path(), migrate=False) as store:
             state = store.get_state(campaign_id)
         if state is not None:
             clock = Clock.from_state(state).to_dict()
     except Exception:  # noqa: BLE001 - the clock view is informational
+        state = None
         clock = None
+    paused = bool(getattr(state, "clock_paused", False)) if state is not None else False
     return {
         "campaign_id": campaign_id,
-        "state": "paused" if paused and session is not None else (
-            "running" if session is not None else "idle"
-        ),
-        "session_cached": session is not None,
+        "state": "idle" if state is None else ("paused" if paused else "running"),
         "clock_paused": paused,
         "clock": clock,
     }
@@ -249,18 +247,16 @@ async def get_journal(campaign_id: str, category: str | None = None):
             if category:
                 entries = [entry for entry in entries if entry["category"] == category]
             return entries
-    # Legacy campaigns keep the original live-session read: a rebuild would drop
-    # entries logged in this process but not yet persisted.
+    # Unbound campaigns read the journal the narrator lane recorded: the engine
+    # is rebuilt from the JOURNAL_ENTRY events, so it answers without a session.
     if category:
         try:
             cat = JournalCategory(category)
         except ValueError:
             raise HTTPException(status_code=400, detail=f"Invalid journal category: {category}")
-        journal = (_sessions.get(campaign_id) or _ensure_session(campaign_id))._journal
-        entries = journal.get_by_category(campaign_id, cat)
+        entries = _journal_for(campaign_id).get_by_category(campaign_id, cat)
     else:
-        journal = (_sessions.get(campaign_id) or _ensure_session(campaign_id))._journal
-        entries = journal.get_journal(campaign_id)
+        entries = _journal_for(campaign_id).get_journal(campaign_id)
     return [asdict(e) for e in entries]
 
 
@@ -313,11 +309,11 @@ async def get_characters(campaign_id: str, q: str = ""):
             "portrait_url": character.portrait_url,
         })
 
-    # Entities from graph engine (if available)
-    session = _sessions.get(campaign_id)
-    if session and hasattr(session, "_graph") and session._graph:
+    # Entities from the campaign graph (if one is configured and reachable)
+    graph = _get_graph_engine(campaign_id)
+    if graph is not None:
         try:
-            nodes = await session._graph.get_all_nodes()
+            nodes = await graph.get_all_nodes()
             for node in nodes:
                 name_lower = node.name.lower()
                 if name_lower in seen_names:
@@ -328,7 +324,7 @@ async def get_characters(campaign_id: str, q: str = ""):
                     "aliases": [],
                     "type": node.node_type.value if hasattr(node.node_type, "value") else str(node.node_type),
                 })
-        except (AttributeError, TypeError, KeyError, OSError, RuntimeError) as exc:
+        except (*NEO4J_ERRORS, AttributeError, TypeError, KeyError, OSError, RuntimeError) as exc:
             # Autocomplete is advisory: a graph outage drops the graph names but
             # must not drop the minds and the character pack collected above.
             logger.info("graph entities unavailable for %s: %s", campaign_id, exc)
@@ -347,14 +343,14 @@ async def get_characters(campaign_id: str, q: str = ""):
 
 @router.get("/{campaign_id}/memory-crystals")
 async def get_memory_crystals(campaign_id: str):
-    """Crystal cards. Crystals live in the shared engine, not in a session."""
+    """Crystal cards, rebuilt from the committed MEMORY_CRYSTAL events."""
     return [
         {
             "tier": c.tier.value,
             "content": c.content,
             "event_count": c.event_count,
         }
-        for c in _memory.get_crystals(campaign_id)
+        for c in _memory.load_crystals(campaign_id)
     ]
 
 
@@ -368,7 +364,7 @@ async def get_inventory(campaign_id: str):
             if world is None:
                 raise HTTPException(status_code=404, detail="Bound world not found")
             return compat_views.inventory_rows(state, world)
-    items = _ensure_session(campaign_id)._inventory.get_inventory(campaign_id)
+    items = InventoryEngine(event_store=_event_store).get_inventory(campaign_id)
     return [{"name": i.name, "category": i.category, "source": i.source, "status": i.status} for i in items]
 
 

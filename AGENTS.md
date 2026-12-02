@@ -29,6 +29,14 @@ const git = (args, env) => execFileSync('git', args, {
 
 仓库根目录下 `backend/`（FastAPI + SQLite）、`frontend/`（React + Vite）、`desktop/`（Tauri 2 壳：`src-tauri/` 是 Rust 壳，`npm run build` 出安装包；不要换成别的壳，打包那条路只有它有）、`scripts/`、`docs/`。下面的 `<repo>` 指仓库根目录。
 
+## 整洁约束
+
+根目录、单文件体积和一次性输出都有硬约束，由 `backend/tests/test_repo_hygiene.py` 守着（每次跑后端测试都会检查）：
+
+- **仓库根只放项目文件**：`README.md`、`AGENTS.md`、`CHANGELOG.md`、`LICENSE`、`launch.py`、`install.bat` / `install.sh` / `start.bat`、`.gitignore`、`.env.example`。探针、调试、提交辅助脚本一律写到仓库外；需要留档的放 `E:\se\_archive\<日期>\`，并在那里写 README 说明来源。
+- **单文件行数上限**：`backend/app` 1400 行、`frontend/src` 1050 行。超了就按职责拆（参考 `action_service_*.py`、`memory_engine_*.py` 的 mixin 门面做法），不要把上限往上调。
+- **一次性实验输出不进 docs 顶层**：原始 A/B 文本放 `docs/archive/raw/`（已 gitignore，可按 `backend/scripts/*_ab.py` 重新生成）；`docs/` 顶层只放正式 stage / review 文档。
+
 ## 测试
 
 ```bash

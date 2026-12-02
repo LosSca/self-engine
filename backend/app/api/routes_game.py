@@ -5,8 +5,8 @@ The lane is split by concern:
 * routes_game_stream - one streamed turn at POST /api/game/action, plus the
   SSE frame protocol every frame on that lane obeys;
 * routes_game_read - the read-only panels, one GET each;
-* routes_game_common - the process-wide stores, engines, the legacy
-  GameSession cache and the helpers all of them share.
+* routes_game_common - the process-wide stores, engines and the helpers all
+  of them share.
 
 What stays here is every route that writes: pause/resume, the campaign
 settings toggle, the wizard answers and the opening generator, traces,
@@ -32,10 +32,10 @@ from app.api.routes_game_common import (
     _game_state_db_path,
     _journal_for,
     _memory,
+    _load_scenario_for_campaign,
     _npc_mind_engine,
     _plot_generator,
     _scenario_db_path,
-    _sessions,
     _trace_store,
     _world_reactor,
 )
@@ -171,28 +171,24 @@ async def _maybe_generate_opening(
 async def pause_campaign(campaign_id: str):
     """Pause a campaign: the player has left, so nothing advances.
 
-    The legacy session holds fire-and-forget world ticks; pausing cancels
-    them and refuses further turns. Nothing is ever computed from wall-clock
-    time, so there is no offline catch-up to undo on resume.
+    The flag lives on the campaign's game state, which is what the rules lane
+    reads before it advances the clock. Nothing is ever computed from
+    wall-clock time, so there is no offline catch-up to undo on resume.
     """
-    session = _sessions.get(campaign_id)
-    if session is not None:
-        session.pause()
-    return {"status": "ok", "campaign_id": campaign_id, "paused": True, "session_cached": session is not None}
+    with GameStateStore(_game_state_db_path()) as store:
+        store.set_clock_paused(campaign_id, True)
+    return {"status": "ok", "campaign_id": campaign_id, "paused": True}
 
 
 @router.post("/{campaign_id}/resume")
 async def resume_campaign(campaign_id: str):
     """Resume a campaign exactly where the player left it.
 
-    The session is rebuilt from stored events rather than carried in memory,
+    The state is read back from the database rather than carried in memory,
     which is what makes "no offline time passed" true by construction.
     """
-    session = _sessions.get(campaign_id)
-    if session is not None:
-        session.resume()
-    else:
-        _sessions.pop(campaign_id, None)
+    with GameStateStore(_game_state_db_path()) as store:
+        store.set_clock_paused(campaign_id, False)
     return {"status": "ok", "campaign_id": campaign_id, "paused": False}
 
 
@@ -203,9 +199,6 @@ async def update_campaign_settings(campaign_id: str, req: CampaignSettingsReques
         ok = store.update_combat_enabled(campaign_id, req.combat_enabled)
     if not ok:
         raise HTTPException(status_code=404, detail="Campaign not found")
-    session = _sessions.get(campaign_id)
-    if session:
-        session.set_combat_enabled(req.combat_enabled)
     return {"status": "ok", "combat_enabled": req.combat_enabled}
 
 
@@ -253,8 +246,6 @@ async def save_setup_answers(campaign_id: str, req: SetupAnswersRequest):
         # An empty answer set keeps the wizard open, so it must not start play.
         _bind_world_for_play(campaign_id)
 
-    # Drop the cached session so _ensure_session re-reads setup_answers next call.
-    _sessions.pop(campaign_id, None)
     return {
         "status": "ok",
         "answers": payload,
@@ -296,8 +287,6 @@ async def regenerate_opening(campaign_id: str):
             detail="Opening generation failed. Try again or check API keys.",
         )
 
-    # Drop the cached session so the new opening seeds the next history rebuild.
-    _sessions.pop(campaign_id, None)
     return {"status": "ok", "opening_narrative": generated}
 
 
@@ -323,10 +312,6 @@ async def rewind(campaign_id: str):
     deleted = _event_store.delete_last_pair(campaign_id)
     if deleted == 0:
         raise HTTPException(status_code=404, detail="No actions to rewind")
-
-    # If there's a live session, rewind its in-memory state
-    if campaign_id in _sessions:
-        _sessions[campaign_id].rewind()
 
     # Same projection as GET /history, so the two can never disagree.
     with GameStateStore(_game_state_db_path()) as store:
@@ -387,22 +372,51 @@ async def generate_content(campaign_id: str, req: GenerateRequest):
 
 @router.post("/{campaign_id}/inject-npc-seed")
 async def inject_npc_seed(campaign_id: str, req: GenerateRequest):
-    """Generate an NPC and inject it as a pending seed in the active session."""
-    if campaign_id not in _sessions:
-        raise HTTPException(404, "No active session for this campaign")
-    session = _sessions[campaign_id]
+    """Generate an NPC for this campaign and add it to the character pack.
+
+    It used to sit in the legacy session as a pending seed that the next chat
+    turn introduced. That lane is gone, so the generated NPC now lands in the
+    campaign run's character pack: the characters panel lists it and the
+    engine lane can put it on stage like any author-written NPC.
+    """
+    with ScenarioStore(_scenario_db_path()) as store:
+        campaign = store.get_campaign(campaign_id)
+        if not campaign:
+            raise HTTPException(status_code=404, detail="Campaign not found")
+        scenario_id = campaign.scenario_id
+        known_names = {c.name for c in store.list_characters(scenario_id)}
+
     world_ctx = _context_window_quietly(campaign_id)
-    existing_names = []
-    if session._npc_minds:
-        existing_names = [m.name for m in session._npc_minds.get_all_minds(campaign_id)]
+    existing_names = [
+        m.name for m in _npc_mind_engine(campaign_id).get_all_minds(campaign_id)
+    ]
     npc = await _plot_generator.generate_npc(
         world_ctx, language=req.language, existing_npc_names=existing_names,
     )
-    from dataclasses import asdict as _asdict
-    npc_data = _asdict(npc)
-    session._pending_npc_seed = npc_data
-    session._pending_npc_introduced = False
-    return {"status": "injected", "npc": npc_data}
+    if npc is None:
+        raise HTTPException(
+            status_code=502,
+            detail="NPC generation failed. Try again or check API keys.",
+        )
+    npc_data = asdict(npc)
+    if npc.name in known_names:
+        return {"status": "exists", "npc": npc_data}
+    description = "\n".join(
+        part for part in (
+            npc_data.get("personality", ""),
+            f"Goal: {npc_data['goal']}" if npc_data.get("goal") else "",
+            f"Secret: {npc_data['secret']}" if npc_data.get("secret") else "",
+            npc_data.get("appearance", ""),
+        ) if part
+    )
+    with ScenarioStore(_scenario_db_path()) as store:
+        character = store.add_character(
+            scenario_id=scenario_id,
+            name=npc.name,
+            role="npc",
+            description=description,
+        )
+    return {"status": "added", "npc": npc_data, "character_id": character.id}
 
 
 @router.post("/{campaign_id}/timeskip")
@@ -416,12 +430,12 @@ async def timeskip(campaign_id: str, req: TimeskipRequest):
         entities=[],
     )
     world_ctx = _context_window_quietly(campaign_id)
-    session_language = _sessions[campaign_id].language if campaign_id in _sessions else "en"
+    _tone, scenario_language, _opening = _load_scenario_for_campaign(campaign_id)
     world_changes = await _world_reactor.process_tick(
         campaign_id=campaign_id,
         narrative_seconds=req.seconds,
         world_context=world_ctx,
-        language=session_language,
+        language=scenario_language,
     )
     if world_changes:
         _event_store.append(
@@ -470,14 +484,12 @@ from app.api.routes_game_common import (  # noqa: E402  (re-export after registr
     _attach_memory_layers,
     _campaign_characters,
     _combat,
-    _ensure_session,
     _get_graph_engine,
     _get_graphiti_engine,
     _graph_engines,
     _llm,
     _load_knowledge_context_for_campaign,
     _load_player_character_for_campaign,
-    _load_scenario_for_campaign,
     _load_setup_answers_for_campaign,
     _load_story_cards_for_campaign,
     _load_world_for_campaign,
@@ -492,11 +504,9 @@ from app.api.routes_game_stream import (  # noqa: E402
     PlayerActionRequest,
     RulesLaneUnavailable,
     _CONTROL_EVENT,
-    _LEGACY_CONTROL_PREFIXES,
     _NARRATIVE_EVENT,
     _build_advisor,
     _knowledge_provider_for,
-    _legacy_control,
     _mirror_unified_turn,
     _next_step_suggestions,
     _sse_control,

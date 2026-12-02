@@ -287,21 +287,19 @@ async def api_token_guard(request: Request, call_next):
 # architectural choice, not a deployment accident, and nothing enforces it at
 # the socket level - so it is recorded here:
 #
-#   * game_session `_sessions` is a module-level dict: the live session of a
-#     campaign exists only in the memory of the process that created it;
+#   * authoritative game state lives in SQLite (`game_state.db`): every request
+#     reads the campaign it serves, so there is no in-process session dict;
+#   * the store guards writes with an in-process lock plus a version
+#     compare-and-set. SQLite still serialises across processes, but the
+#     process-local caches around it (narrator clients, memory projections) are
+#     not shared, so two backends would answer from different projections;
 #   * the long-term recap and the narration records are appended after the
-#     commit by the same request that narrated them;
-#   * the SQLite store guards writes with an in-process lock plus a version
-#     compare-and-set, which serialises writers inside one process. SQLite
-#     still serialises across processes, but two backends would each hold their
-#     own session dict and their own provider client pool and would fight over
-#     ``events.db`` and the legacy mirror.
+#     commit by the same request that narrated them.
 #
 # Running with ``uvicorn --workers N`` (or behind multiple replicas) therefore
-# produces split-brain sessions: a player can be in a different process on
-# every request. launch.py starts exactly one worker; the note exists so nobody
-# turns on multi-worker mode to "scale" without building shared session state
-# first.
+# leaves each worker with its own caches and is not supported. launch.py starts
+# exactly one worker; the note exists so nobody turns on multi-worker mode to
+# "scale" without building shared caches first.
 # ---------------------------------------------------------------------------
 
 # Windows registry often lacks these; StaticFiles would fall back to text/plain.

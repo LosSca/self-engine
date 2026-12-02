@@ -430,14 +430,8 @@ async def test_consolidation_intersects_every_source_audience(memory_engine, moc
 
 
 def _rebuild_memory(event_store, mock_llm, campaign_id="c1"):
-    from app.services.game_session import GameSession
-
     engine = MemoryEngine(event_store, mock_llm)
-    session = GameSession.__new__(GameSession)
-    session.campaign_id = campaign_id
-    session._event_store = event_store
-    session._memory = engine
-    session._rebuild_memory_crystals()
+    engine.load_crystals(campaign_id)
     return engine
 
 

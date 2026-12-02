@@ -40,6 +40,7 @@ from app.models.game import (
 from app.engines import npc_schedule
 from app.services import authoring_session, interaction_planner, starter_worlds, world_service
 from app.services import npc_turns
+from app.services import fact_ingest
 from app.api.routes_game import _game_state_db_path
 from app.services.action_service import ActionService
 from app.services import narrator_factory
@@ -605,7 +606,7 @@ async def run_combat_action(campaign_id: str, request: CombatActionBody):
     """
     service = _service()
     try:
-        return await service.execute(
+        result = await service.execute(
             ActionRequest(
                 campaign_id=campaign_id,
                 request_id=request.request_id or "",
@@ -619,6 +620,10 @@ async def run_combat_action(campaign_id: str, request: CombatActionBody):
     finally:
         service.store.close()
         service.scenario_store.close()
+    # The committed turn is in the event store; fold it into the fact layer
+    # after this response, never inside it.
+    fact_ingest.schedule_turn_ingest(campaign_id)
+    return result
 
 
 @router.post(
@@ -686,12 +691,14 @@ async def run_action(campaign_id: str, request: ActionRequest):
         )
     service = _service()
     try:
-        return await service.execute(request)
+        result = await service.execute(request)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     finally:
         service.store.close()
         service.scenario_store.close()
+    fact_ingest.schedule_turn_ingest(campaign_id)
+    return result
 
 
 @router.get("/campaigns/{campaign_id}/suggestions")
@@ -1071,6 +1078,7 @@ def _stream_text_action(campaign_id: str, request: TextActionBody) -> StreamingR
             payload = await _text_action_payload_async(
                 campaign_id, task.result(), include_model=False
             )
+            fact_ingest.schedule_turn_ingest(campaign_id)
             yield _sse_json({"type": "result", "payload": payload})
             # The player already has the scene and rules-derived buttons. Ask
             # the model during this same response and upgrade the buttons when
@@ -1133,4 +1141,5 @@ async def run_text_action(campaign_id: str, request: TextActionBody):
     finally:
         service.store.close()
         service.scenario_store.close()
+    fact_ingest.schedule_turn_ingest(campaign_id)
     return await _text_action_payload_async(campaign_id, result)

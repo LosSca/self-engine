@@ -68,8 +68,8 @@ export function streamAction({
   })
     .then(async (res) => {
       if (!res.ok) {
-        // A 409 here is a real answer ("this campaign has no bound world, use
-        // compat_mode"), not a transport failure: keep the detail.
+        // A 409 here is a real answer ("this campaign has no bound world"),
+        // not a transport failure: keep the detail.
         const raw = await res.text().catch(() => '')
         let detail = raw
         try {

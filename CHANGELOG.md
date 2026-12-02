@@ -6,6 +6,20 @@
 
 ### Changed
 
+- **旧聊天写路径日落**：删除 `services/game_session.py`（约 3000 行）与 `api/routes_game_common` 的进程内
+  `_sessions`；`/api/game/action` 与 `/api/v1/campaigns/{id}/actions` 现在共用同一个 `ActionService`，
+  没有第二条写路径、没有 `compat_mode` 开关、也没有静默回退。仍被读接口复用的能力各自归位：事实入库
+  在提交后用 `services/fact_ingest.schedule_turn_ingest` 异步执行，日志从事件库水合，库存直接读
+  `InventoryEngine`，不再为了读一条日志构造一整个会话。
+- **七个「上帝文件」按职责拆分**（对外 import、路由与前端 props 均未变）：`services/action_service.py`
+  2039 → 54 行门面 + 6 个 mixin；`engines/rules_engine.py` 1873 → 269；`services/text_action_service.py`
+  1770 → 562；`engines/memory_engine.py` 1722 → 121 行门面 + 7 个 mixin；`db/game_state_store.py`
+  1487 → 116 行门面 + 8 个 mixin；`components/KnowledgeStudio.jsx` 1114 → 393 行 + 13 个文件；
+  `components/GameCanvas.jsx` 1028 → 406 行 + 9 个文件。
+- **仓库整洁有了可执行的约束**：根目录只允许项目文件，临时探针/调试脚本放仓库外（留档放
+  `E:\se\_archive\<日期>\`）；`backend/app` 单文件 ≤1400 行、`frontend/src` ≤1050 行；`docs/`
+  顶层不放一次性实验输出，A/B 原始文本移到 `docs/archive/raw/` 并继续 gitignore。约束由
+  `backend/tests/test_repo_hygiene.py` 守，`AGENTS.md` 同步写明。
 - `services/game_session.py` 从 3513 行降到 3121 行：历史重建（`_rebuild_*`、`rewind`）拆到
   `services/session_rebuild.py`，静态 prompt 块拆到 `services/prompt_blocks.py`，仍是同一个
   命名空间（mixin），测试里对 `session._xxx` 的访问不受影响。

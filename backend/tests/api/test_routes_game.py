@@ -116,11 +116,11 @@ def _bound_campaign(client, scenario_title: str = "Sunset") -> tuple[dict, dict]
 
 
 def test_action_without_a_bindable_world_is_reported_not_silently_downgraded(client):
-    """The silent legacy fallback is gone: an unbindable campaign gets a 409.
+    """There is one lane now: an unbindable campaign gets a 409.
 
-    Falling through to the retired session used to mean the same utterance was
-    judged by two different fact models depending on whether a world happened to
-    be bound. The endpoint now says so, and offers `compat_mode` explicitly.
+    Falling through to a second engine used to mean the same utterance was
+    judged by two different fact models depending on whether a world happened
+    to be bound. The endpoint now says so instead.
     """
     # The streamed turn lives in routes_game_stream now, so patch the binding
     # that handler reads rather than the facade re-export.
@@ -175,7 +175,6 @@ def test_npc_mind_panels_rebuild_from_stored_thoughts(client):
     from app.api import routes_game
 
     _scenario, campaign = _bound_campaign(client, "Minds")
-    routes_game._sessions.clear()
     routes_game._event_store.upsert_npc_thought(
         campaign["id"],
         "Barkeep",
@@ -185,7 +184,6 @@ def test_npc_mind_panels_rebuild_from_stored_thoughts(client):
 
     minds = client.get(f"/api/game/{campaign['id']}/npc-minds").json()
     assert [mind["name"] for mind in minds] == ["Barkeep"]
-    assert campaign["id"] not in routes_game._sessions, "a panel read must not build a session"
 
     characters = client.get(f"/api/game/{campaign['id']}/characters").json()
     assert any(entry["name"] == "Barkeep" for entry in characters)
@@ -199,14 +197,10 @@ def test_npc_mind_panels_rebuild_from_stored_thoughts(client):
 
 
 def test_memory_crystal_panel_reads_the_shared_engine(client):
-    from app.api import routes_game
-
     _scenario, campaign = _bound_campaign(client, "Crystals")
-    routes_game._sessions.clear()
     response = client.get(f"/api/game/{campaign['id']}/memory-crystals")
     assert response.status_code == 200
     assert isinstance(response.json(), list)
-    assert campaign["id"] not in routes_game._sessions
 
 
 def test_graph_search_reduces_the_question_to_known_entities(client):

@@ -4,9 +4,9 @@ The routes were split by concern - a streamed turn in routes_game_stream, the
 read-only panels in routes_game_read, and the writes plus the router
 registration in the routes_game facade - but they all run on one set of
 singletons: the event and trace stores, the model router the settings panel
-drives, the engine instances, and the cache of legacy GameSession objects.
-_sessions is why the backend has to run as a single process, so it must stay
-one object rather than one per module.
+drives and the engine instances. Nothing is cached per campaign here any more:
+the retired chat lane kept a GameSession dictionary, and every panel that used
+to reach into it now rebuilds what it needs from the event and state stores.
 
 Importing this module has the side effects the single file had: the two SQLite
 stores open, the provider keys from settings are copied into os.environ for
@@ -39,7 +39,6 @@ from app.engines.narrator_engine import NarratorEngine
 from app.engines.npc_mind_engine import NpcMindEngine
 from app.engines.plot_generator import PlotGenerator
 from app.engines.world_reactor import WorldReactor
-from app.services.game_session import GameSession
 
 logger = logging.getLogger(__name__)
 
@@ -134,8 +133,6 @@ _world_reactor = WorldReactor(llm=_llm)
 _combat = CombatEngine(llm=_llm)
 _plot_generator = PlotGenerator(llm=_llm)
 
-
-_sessions: dict[str, GameSession] = {}
 
 #: Telemetry lives in the play-loop database that actually exists on this host.
 _telemetry_store = None
@@ -342,25 +339,25 @@ def _load_player_character_for_campaign(campaign_id: str) -> dict:
 
 
 def _journal_for(campaign_id: str) -> JournalEngine:
-    """The journal that belongs to this campaign's session.
+    """A journal for this campaign, rebuilt from its stored entries.
 
-    Journals are per-session now (``JournalEngine`` keys by campaign, but a shared
-    instance was still one mutable object behind every request). Reads stay pure:
-    a rebuild would drop entries logged in this process but not yet persisted.
+    Every entry is persisted as a JOURNAL_ENTRY event, so a read-only panel can
+    rebuild the same journal the play loop writes without any live session. A
+    fresh engine per call keeps two requests from sharing one mutable cache;
+    the rebuild is a single indexed query.
     """
-    return _ensure_session(campaign_id)._journal
+    engine = JournalEngine(llm=_llm, event_store=_event_store)
+    engine._hydrate(campaign_id)
+    return engine
+
 
 def _npc_mind_engine(campaign_id: str) -> NpcMindEngine:
     """The mind engine holding `campaign_id`'s minds, rebuilt from stored thoughts.
 
-    The panel endpoints used to reach through a live GameSession for this. A mind
-    engine is just a dict of minds plus an LLM handle, and every thought is
-    persisted as an NPC_THOUGHT event, so a panel can rebuild the same state
-    without constructing the retired session.
+    A mind engine is just a dict of minds plus an LLM handle, and every thought
+    is persisted as an NPC_THOUGHT event, so a panel can rebuild the same state
+    without any live session.
     """
-    session = _sessions.get(campaign_id)
-    if session is not None:
-        return session._npc_minds
     engine = NpcMindEngine(llm=_llm)
     latest: dict[str, dict] = {}
     for event in _event_store.get_by_type(campaign_id, EventType.NPC_THOUGHT):
@@ -381,70 +378,6 @@ def _npc_mind_engine(campaign_id: str) -> NpcMindEngine:
                     current_turn=int(raw.get("created_at_turn", 0) or 0) if isinstance(raw, dict) else 0,
                 )
     return engine
-
-
-def _ensure_session(campaign_id: str) -> GameSession:
-    """Get or create a GameSession, ensuring all in-memory state is rebuilt.
-
-    This is used by GET endpoints that need rebuilt data (NPC minds, journal,
-    crystals, inventory) without requiring a player action first.
-    """
-    if campaign_id in _sessions:
-        return _sessions[campaign_id]
-
-    tone, language, opening = _load_scenario_for_campaign(campaign_id)
-    story_cards = _load_story_cards_for_campaign(campaign_id)
-    setup_answers = _load_setup_answers_for_campaign(campaign_id)
-    knowledge_context = _load_knowledge_context_for_campaign(campaign_id)
-    combat_enabled = True
-    # If the campaign has an AI-generated opening, prefer it over the
-    # scenario template — that's the text the player saw in the UI.
-    try:
-        with ScenarioStore(_scenario_db_path()) as _store:
-            _campaign = _store.get_campaign(campaign_id)
-        if _campaign:
-            if _campaign.generated_opening:
-                opening = _campaign.generated_opening
-            combat_enabled = _campaign.combat_enabled
-    except (AttributeError, KeyError, TypeError, ValueError, OSError, RuntimeError) as exc:
-        logger.debug("Could not load campaign metadata for %s: %s", campaign_id, exc)
-    graph = _get_graph_engine(campaign_id)
-    graphiti = _get_graphiti_engine()
-    if graphiti:
-        _memory.set_graphiti(graphiti)
-
-    _sessions[campaign_id] = GameSession(
-        campaign_id=campaign_id,
-        scenario_tone=tone,
-        language=language,
-        narrator=_narrator,
-        memory=_memory,
-        world_reactor=_world_reactor,
-        # Per-campaign engines. JournalEngine keys its journals by
-        # campaign_id, NpcMindEngine its minds by campaign_id and
-        # InventoryEngine is a thin event-store view, so sharing one instance
-        # across campaigns was "safe" only because nothing ever keyed them by
-        # anything but the campaign - a shared mutable singleton that is one
-        # forgotten prefix away from mixing two players' state. They cost
-        # nothing to build, so each session gets its own.
-        journal=JournalEngine(llm=_llm, event_store=_event_store),
-        event_store=_event_store,
-        combat_engine=_combat,
-        graph_engine=graph,
-        npc_minds=NpcMindEngine(llm=_llm),
-        graphiti_engine=graphiti,
-        plot_generator=_plot_generator,
-        inventory_engine=InventoryEngine(event_store=_event_store),
-        opening_narrative=opening,
-        story_cards=story_cards,
-        setup_answers=setup_answers,
-        player_character=_load_player_character_for_campaign(campaign_id),
-        combat_enabled=combat_enabled,
-        knowledge_context=knowledge_context,
-        knowledge_provider=lambda: _load_knowledge_context_for_campaign(campaign_id),
-        agents=_agents,
-    )
-    return _sessions[campaign_id]
 
 
 _graphiti_engine = None
@@ -641,11 +574,16 @@ def _get_graph_engine(campaign_id: str):
 def campaign_clock_paused(campaign_id: str) -> bool:
     """Whether this campaign's world clock is frozen.
 
-    A campaign with no cached session counts as paused: if nobody is playing
-    it, nothing in it moves. This is the single predicate the rules pipeline
-    consults before it lets a turn advance the clock.
+    The flag is persisted with the campaign's game state, so every reader gets
+    the same answer and a pause survives a restart. A campaign with no bound
+    world counts as paused: nothing has started, so nothing in it moves.
     """
-    session = _sessions.get(campaign_id)
-    if session is None:
+    try:
+        with GameStateStore(_game_state_db_path()) as store:
+            state = store.get_state(campaign_id)
+    except (AttributeError, KeyError, TypeError, ValueError, OSError, RuntimeError) as exc:
+        logger.debug("clock state unavailable for %s: %s", campaign_id, exc)
         return True
-    return bool(getattr(session, "paused", False))
+    if state is None:
+        return True
+    return bool(getattr(state, "clock_paused", False))

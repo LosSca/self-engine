@@ -1,16 +1,17 @@
 """The per-turn hook that feeds the structured fact store.
 
 The hook runs after the narration is already streamed, so every failure mode
-here has to end in a log line, never in a broken turn.
+here has to end in a log line, never in a broken turn. It used to hang off the
+retired chat session; these tests pin it to the standalone service the rules
+lane now calls.
 """
 import asyncio
-from types import SimpleNamespace
 
 import pytest
 
 from app.db.event_store import EventStore, EventType
 from app.db.memory_fact_store import MemoryFactStore
-from app.services.game_session import GameSession
+from app.services import fact_ingest
 
 CAMPAIGN = "campaign-hook"
 
@@ -29,16 +30,6 @@ def fact_store(tmp_path):
     store.close()
 
 
-def _session(event_store, fact_store):
-    session = GameSession.__new__(GameSession)
-    session.campaign_id = CAMPAIGN
-    session._event_store = event_store
-    session._memory = SimpleNamespace(fact_store=fact_store)
-    session._narrator = SimpleNamespace(_llm=None)
-    session._fact_ingests = []
-    return session
-
-
 def _append_key(event_store):
     return event_store.append(
         campaign_id=CAMPAIGN,
@@ -50,17 +41,24 @@ def _append_key(event_store):
     )
 
 
+def _ingest(event_store, fact_store):
+    return asyncio.run(
+        fact_ingest.ingest_turn_facts(
+            CAMPAIGN, event_store=event_store, fact_store=fact_store
+        )
+    )
+
+
 def test_turn_events_become_facts(event_store, fact_store):
     _append_key(event_store)
-    session = _session(event_store, fact_store)
-    asyncio.run(GameSession._ingest_memory_facts(session))
+    report = _ingest(event_store, fact_store)
 
     facts = fact_store.find_facts(CAMPAIGN)
     assert any(
         fact.predicate == "carrying" and fact.object_value == "气闸钥匙" for fact in facts
     )
-    assert session._fact_ingests[-1]["consumed"] == 1
-    assert session._fact_ingests[-1]["facts"] >= 1
+    assert report["consumed"] == 1
+    assert report["facts"] >= 1
     # The cursor moved, so the next turn starts after this event.
     assert fact_store.get_cursor(CAMPAIGN)["processed_events"] >= 1
 
@@ -68,17 +66,17 @@ def test_turn_events_become_facts(event_store, fact_store):
 def test_the_hook_can_be_switched_off(event_store, fact_store, monkeypatch):
     _append_key(event_store)
     monkeypatch.setenv("MEMORY_FACT_INGEST", "0")
-    session = _session(event_store, fact_store)
-    asyncio.run(GameSession._ingest_memory_facts(session))
+    assert _ingest(event_store, fact_store) is None
     assert fact_store.find_facts(CAMPAIGN) == []
-    assert session._fact_ingests == []
 
 
-def test_no_fact_store_is_a_no_op(event_store):
+def test_a_store_without_the_fact_tables_is_a_no_op(event_store):
     _append_key(event_store)
-    session = _session(event_store, None)
-    asyncio.run(GameSession._ingest_memory_facts(session))
-    assert session._fact_ingests == []
+
+    class NotAFactStore:
+        """Stands in for an install whose memory.db layer was never built."""
+
+    assert _ingest(event_store, NotAFactStore()) is None
 
 
 def test_a_broken_store_never_raises(event_store):
@@ -88,15 +86,10 @@ def test_a_broken_store_never_raises(event_store):
         def find_facts(self, *args, **kwargs):
             raise RuntimeError("memory.db is gone")
 
-    session = SimpleNamespace(
-        campaign_id=CAMPAIGN,
-        _event_store=event_store,
-        _memory=SimpleNamespace(fact_store=BrokenStore()),
-        _narrator=SimpleNamespace(_llm=None),
-        _fact_ingests=[],
-    )
-    asyncio.run(GameSession._ingest_memory_facts(session))
-    assert session._fact_ingests == []
+        def get_cursor(self, *args, **kwargs):
+            raise RuntimeError("memory.db is gone")
+
+    assert _ingest(event_store, BrokenStore()) is None
 
 
 def test_new_facts_invalidate_the_cached_graph(event_store, fact_store, monkeypatch):
@@ -109,6 +102,20 @@ def test_new_facts_invalidate_the_cached_graph(event_store, fact_store, monkeypa
         "invalidate_graph_index",
         lambda campaign_id=None: calls.append(campaign_id),
     )
-    session = _session(event_store, fact_store)
-    asyncio.run(GameSession._ingest_memory_facts(session))
+    _ingest(event_store, fact_store)
     assert calls == [CAMPAIGN]
+
+
+def test_the_rule_lane_queues_the_fold_without_blocking(monkeypatch):
+    """A committed turn schedules the fold; the request never awaits it."""
+    scheduled = []
+    monkeypatch.setattr(fact_ingest, "enabled", lambda: True)
+
+    class FakeLoop:
+        def create_task(self, coro):
+            scheduled.append(coro)
+            coro.close()
+
+    monkeypatch.setattr(fact_ingest.asyncio, "get_running_loop", lambda: FakeLoop())
+    fact_ingest.schedule_turn_ingest(CAMPAIGN)
+    assert len(scheduled) == 1

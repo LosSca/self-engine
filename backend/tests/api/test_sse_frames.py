@@ -1,13 +1,12 @@
 """SSE frame typing for /api/game/action.
 
-The retired lane multiplexed prose and commands on the same `data:` line, so
-the client recognised commands by their "[IMAGE]"-style prefix: model output
-starting with a tag could load an image or wipe the prose. Frames now carry an
-event name, and only `control` frames are commands.
+Prose and commands must not share a line: the client recognises commands only
+by their frame name, so model output that starts with an "[IMAGE]"-style tag
+stays prose instead of loading an image or wiping the text.
 """
 import json
 
-from app.api.routes_game import _legacy_control, _sse_control, _sse_text
+from app.api.routes_game import _sse_control, _sse_text
 
 
 def _parse_events(raw: str) -> list[tuple[str, str]]:
@@ -51,20 +50,3 @@ def test_control_carries_kind_and_value_as_json():
     name, data = _parse_events(_sse_control("done"))[0]
     assert name == "control"
     assert json.loads(data) == {"kind": "done"}
-
-
-def test_legacy_compat_chunks_are_translated_to_control_frames():
-    assert _legacy_control("[MODE] COMBAT") == ("mode", " COMBAT")
-    assert _legacy_control('[IMAGE]{"url":"https://ok.example/a.png"}') == (
-        "image",
-        {"url": "https://ok.example/a.png"},
-    )
-    assert _legacy_control("[TRUNCATE_CLEAN]重写后的正文") == ("narrative_replace", "重写后的正文")
-
-
-def test_legacy_prose_and_malformed_control_fall_through():
-    assert _legacy_control("门后是空的。") is None
-    # A tag that merely starts the same way is prose, not a command.
-    assert _legacy_control("[IMAGE_NOT_A_TAG] note") is None
-    # Malformed JSON is dropped instead of reaching the client as a command.
-    assert _legacy_control("[SUGGESTIONS]{not json") is None
