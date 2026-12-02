@@ -79,6 +79,8 @@ def test_auto_with_local_builds_a_local_narrator(monkeypatch):
 
     assert narrator.router.config.primary_provider == LLMProvider.LOCAL
     assert narrator.router.config.primary_model == "qwen3.8-27b"
+    # The production narrator carries the prose auditor; a bare LLMNarrator does not.
+    assert narrator._auditor is not None
 
 
 @pytest.mark.parametrize("value", ["template", "off", "0", "none", "false", "TEMPLATE"])

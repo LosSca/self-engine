@@ -305,6 +305,8 @@ def build_narrator(
     from app.engines.player_context import PlayerContextBuilder
 
     agents = build_agent_runtime(router, store=store, campaign_id=campaign_id)
+    from app.engines.auditor_engine import AuditorEngine
+
     return (
         LLMNarrator(
             router,
@@ -316,6 +318,9 @@ def build_narrator(
             context_builder=PlayerContextBuilder(memory_provider=memory_provider),
             memory_provider=memory_provider,
             campaign_id=campaign_id,
+            # The reviewer is part of the production narrator; the switch in
+            # narrative_postprocess decides whether it actually runs.
+            auditor=AuditorEngine(router),
         ),
         provider,
     )

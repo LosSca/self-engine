@@ -148,12 +148,15 @@ def _unified_narrator(language: str, max_tokens: int):
                 timeout=60.0,
             )
             return narrator
+        from app.engines.auditor_engine import AuditorEngine
+
         return LLMNarrator(
             _llm,
             max_tokens=max(256, min(int(max_tokens or 600), 900)),
             temperature=0.9,
             timeout=60.0,
             language=language or "zh",
+            auditor=AuditorEngine(_llm),
         )
     except Exception:  # noqa: BLE001 - narrator setup must never block play
         logger.warning("Unified narrator setup failed; using template", exc_info=True)

@@ -180,7 +180,9 @@ async def test_narrator_prefers_the_scene_preset_router(monkeypatch):
 
         async def complete(self, messages, **kwargs):
             self.calls.append(kwargs)
-            return "preset prose"
+            # End at a sentence boundary: this case is about route selection,
+            # not the truncation repair pass.
+            return "Preset prose."
 
     preset = Stub()
     default = Stub()
@@ -194,7 +196,7 @@ async def test_narrator_prefers_the_scene_preset_router(monkeypatch):
         options={"provider": "openai", "model": "gpt-test"},
     )
     assert result.status == "ok"
-    assert result.text == "preset prose"
+    assert result.text == "Preset prose."
     assert len(preset.calls) == 1 and not default.calls
 
 

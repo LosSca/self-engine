@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from collections import deque
 from collections.abc import Mapping
@@ -27,6 +28,19 @@ from app.models.game import (
     RuleOutcome,
     WorldDefinition,
 )
+from app.services.narrative_postprocess import (
+    audit_prose,
+    clean_truncated_response,
+    continuation_messages,
+    fix_number_spacing,
+    is_response_complete,
+    narrator_audit_enabled,
+    render_recent_scene,
+    render_world_context,
+    splice_continuation,
+)
+
+logger = logging.getLogger(__name__)
 
 _CONTROL_TAG = re.compile(
     r"\[(?:ITEM_ADD|ITEM_USE|ITEM_LOSE|ITEM_REMOVE|ITEM_GIVE)[^\]]*\]",
@@ -252,6 +266,49 @@ def _door_name(world: WorldDefinition, door_id: str) -> str:
 
 def _location(world: WorldDefinition, location_id: str):
     return next((l for l in world.locations if l.id == location_id), None)
+
+
+def _player_input_line(request: ActionRequest, outcome: RuleOutcome) -> str:
+    """The line the player actually typed, for the auditor's agency ceiling.
+
+    Text actions keep the raw utterance in params["text"]; a click-built action
+    has none, so the verb and target stand in for it.
+    """
+    text = (request.params or {}).get("text")
+    if isinstance(text, str) and text.strip():
+        return text.strip()
+    target = f" {request.target_id}" if request.target_id else ""
+    return f"{request.action}{target}"
+
+
+def _settled_facts_for_audit(world: WorldDefinition, state: GameState) -> str:
+    """Compact committed snapshot the auditor must not contradict.
+
+    Canon blocks carry authored lore; this adds the parts of the turn's own
+    facts a rewrite could plausibly break: where the player is, what is held,
+    and which quests are running. Names, never ids, so the reviewer can match
+    them against the prose.
+    """
+    lines = []
+    location = _location(world, state.location_id)
+    if location is not None:
+        lines.append(f"LOCATION: {location.name}: {location.description}")
+    else:
+        lines.append(f"LOCATION: {state.location_id}")
+    inventory = [
+        f"{_item_name(world, item_id)} x{count}"
+        for item_id, count in state.inventory.items()
+    ]
+    if inventory:
+        lines.append("INVENTORY: " + ", ".join(inventory))
+    quests = []
+    for quest in world.quests:
+        progress = state.quests.get(quest.id)
+        if progress is not None:
+            quests.append(f"{quest.title} [{progress.status}]")
+    if quests:
+        lines.append("QUESTS: " + ", ".join(quests))
+    return "\n".join(lines)
 
 
 def _quest_title(world: WorldDefinition, quest_id: str) -> str:
@@ -786,6 +843,7 @@ class LLMNarrator:
         context_builder=None,
         memory_provider=None,
         campaign_id: str = "",
+        auditor=None,
     ):
         self.router = router
         self.max_tokens = max_tokens
@@ -798,6 +856,10 @@ class LLMNarrator:
         self.context_builder = context_builder
         self.memory_provider = memory_provider
         self.campaign_id = campaign_id
+        #: Optional post-hoc reviewer. Production narrators get one from
+        #: narrator_factory; a bare narrator (tests, light callers) skips the
+        #: audit rather than spending an unexpected model call per turn.
+        self._auditor = auditor
         #: True when the last narrate() was answered by a fallback rather than
         #: by the role's own model. Read by tests and by the debug panel.
         self.last_route = ""
@@ -1006,6 +1068,62 @@ class LLMNarrator:
                 release(final=True)
         return state["accumulated"]
 
+    async def _continue_prose(
+        self,
+        router,
+        messages: List[dict],
+        partial: str,
+        on_delta: Optional[Callable[[str], None]],
+        *,
+        max_tokens: int,
+        temperature: float,
+        policy: str,
+        sampler_kwargs: dict,
+        turn_timeout: Optional[float],
+    ) -> str:
+        """Ask the same model to finish a cut-off passage; best-effort.
+
+        A failed continuation leaves the prose untouched (the caller then trims
+        the unfinished tail), because a repair pass must never lose the turn.
+        The streamed lane streams the continuation too, so the reader sees the
+        sentence finish instead of a silent jump.
+        """
+        followup = continuation_messages(messages, partial)
+        try:
+            if on_delta is not None:
+                more = await self._stream_complete(
+                    router,
+                    followup,
+                    on_delta,
+                    timeout=turn_timeout,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    content_policy=policy or None,
+                    reasoning=False,
+                    **sampler_kwargs,
+                )
+            else:
+                more = await asyncio.wait_for(
+                    router.complete(
+                        followup,
+                        max_tokens=max_tokens,
+                        temperature=temperature,
+                        content_policy=policy or None,
+                        reasoning=False,
+                        **sampler_kwargs,
+                    ),
+                    timeout=turn_timeout or self.timeout,
+                )
+        except Exception:  # noqa: BLE001 - a repair pass must never lose the turn
+            logger.warning(
+                "Narrative continuation failed; keeping the produced prose",
+                exc_info=True,
+            )
+            return partial
+        if not more or not more.strip():
+            return partial
+        return splice_continuation(partial, more)
+
     async def narrate(
         self,
         request: ActionRequest,
@@ -1186,6 +1304,38 @@ class LLMNarrator:
                 status="failed",
                 error="narrator returned empty text",
                 diagnostics=diagnostics.model_copy(update={"content_policy": policy}),
+            )
+        # A token-limit cut is repaired before the content gate: a sentence cut
+        # mid-word is prose damage, not a policy violation. Both repairs are
+        # best-effort; if the continuation fails the unfinished tail is trimmed
+        # instead, and the auditor releases the original on any error/timeout.
+        if not is_response_complete(cleaned):
+            cleaned = await self._continue_prose(
+                router,
+                messages,
+                cleaned,
+                on_delta,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                policy=policy,
+                sampler_kwargs=sampler_kwargs,
+                turn_timeout=turn_timeout,
+            )
+        cleaned = fix_number_spacing(clean_truncated_response(cleaned))
+        if cleaned.strip() and narrator_audit_enabled() and self._auditor is not None:
+            cleaned = await audit_prose(
+                self._auditor,
+                cleaned,
+                player_input=_player_input_line(request, outcome),
+                language=language or self.language,
+                tone_instructions=system_override,
+                # A rewrite covers the whole passage, so it needs more room than
+                # a short prose budget; the engine adds its own headroom on top.
+                max_tokens=max(int(max_tokens or 0), 2000),
+                recent_scene=render_recent_scene(knowledge),
+                world_context=render_world_context(
+                    knowledge, [_settled_facts_for_audit(world, state)]
+                ),
             )
         verified = _verified(world, outcome, cleaned, executions_effects)
         if player_context is not None and isinstance(verified, NarrativeResult):
